@@ -1,0 +1,46 @@
+name: Build AppImage (zh-CN)
+
+# Builds the same AppImage as the release job, from this branch, so a
+# translation can be tried without waiting for a release. Only the artifact is
+# kept: nothing is tagged or published. The steps are the release job's
+# (.github/workflows/release.yml, job appimage), minus the .deb/.rpm/Arch
+# packages and the container smoke tests.
+
+on:
+  push:
+    branches: [build/zh-cn]
+  workflow_dispatch:
+
+jobs:
+  appimage:
+    name: AppImage (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: scripts/ci-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked -p heronite -p heronite-epic-login
+      - name: appimagetool
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          sudo chmod +x /usr/local/bin/appimagetool
+          # zsyncmake writes the .zsync; patchelf points the app at the
+          # libraries the AppImage bundles; bison, ninja and meson build its
+          # libxkbcommon (scripts/xkbcommon.sh).
+          sudo apt-get install -y --no-install-recommends zsync patchelf bison ninja-build
+          pipx install 'meson>=1.4'
+      - name: Package
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: scripts/appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Heronite-zh-cn-AppImage
+          path: |
+            dist/Heronite-x86_64.AppImage
+            dist/Heronite-x86_64.AppImage.zsync
+          if-no-files-found: error
