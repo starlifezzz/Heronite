@@ -329,6 +329,9 @@ pub struct CollectionView {
     /// The watch on Steam's libraries (`steam_installs.rs`), with the idle jobs.
     steam_watch: Option<crate::services::steam_watch::SteamWatch>,
     steam_recheck: Option<Instant>,
+    /// Backups, cloud saves and save files of the library ("Saved only").
+    saves: crate::services::saves::SaveIndex,
+    saves_task: Option<Task<()>>,
 }
 
 impl CollectionView {
@@ -565,6 +568,8 @@ impl CollectionView {
             _hooks_activation: hooks_activation,
             steam_watch: None,
             steam_recheck: None,
+            saves: crate::services::saves::SaveIndex::default(),
+            saves_task: None,
         };
         this.apply_start_view();
         window.focus(&this.focus_handle, cx);

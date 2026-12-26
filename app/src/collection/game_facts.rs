@@ -7,8 +7,9 @@ use gpui_kit::*;
 use heronite_data::anticheat::{self, AntiCheatInfo};
 use heronite_data::models::LocalGameSession;
 use heronite_data::timeline::{build_timeline, TimelineDay};
-use heronite_data::{ratings, settings, CollectionGame, GroupBy, SortMode};
-use heronite_emulation::ludusavi::{last_backup, LudusaviGame};
+use heronite_data::{ratings, CollectionGame, GroupBy, SortMode};
+use heronite_emulation::saves::{list_backups, SavesEnv, SavesGame};
+use heronite_launch::SystemProbe;
 use heronite_metadata::{protondb, sources, Endpoints, Http};
 
 use super::open_links::{game_folders, FolderKind};
@@ -18,11 +19,19 @@ use heronite_i18n::tr;
 /// Days of the timeline shown before "Show more".
 pub(super) const TIMELINE_DAYS: usize = 4;
 
-/// The last Ludusavi backup of the focused game.
+/// The time of a backup's ISO date-time.
+fn backup_when(iso: &str) -> Option<SystemTime> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    let secs = u64::try_from(at.timestamp()).ok()?;
+    Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+}
+
+/// The last save backup of the focused game.
 #[derive(Clone)]
 pub(super) enum Backup {
+    /// Save backups are not available on this system.
     Off,
-    /// On, but nothing backed up for this game yet.
+    /// Nothing backed up for this game yet.
     Never,
     At(SystemTime),
 }
@@ -167,8 +176,6 @@ impl CollectionView {
         let cache = self.app_paths.cache.join("protondb");
         // A console game a store lists is not a PC one either: no ProtonDB.
         let emulated = game.launch_kind.as_deref() == Some("emulator") || super::organize::is_listed_system(&game);
-        let emulator_id = LudusaviGame::emulator_of(game.meta.as_deref());
-        let rom_path = LudusaviGame::rom_path_of(game.meta.as_deref());
         // The game's own Steam id, else the one the metadata found.
         let known_steam =
             [game.steam_app_id.as_deref(), game.metadata_steam_id()].into_iter().flatten().find(|s| !s.is_empty()).map(str::to_owned);
@@ -184,13 +191,22 @@ impl CollectionView {
         cx.spawn(async move |this, cx| {
             let (local, net) = cx
                 .background_spawn(async move {
-                    let enabled = heronite_platform::supported(heronite_platform::Feature::SaveBackups)
-                        && settings::load(&paths).map(|s| s.ludusavi.auto_backup_for(&game.runner, &game.app_name)).unwrap_or(false);
-                    let backup = if !enabled {
+                    // Viewing a game's backups does not depend on its automatic
+                    // backup being on: the row is also the way into them.
+                    let available = heronite_platform::supported(heronite_platform::Feature::SaveBackups);
+                    let backup = if !available {
                         Backup::Off
                     } else {
-                        match last_backup(&paths, &game.title, known_steam.as_deref(), emulator_id.as_deref(), rom_path.as_deref()) {
-                            Some(b) => Backup::At(b.at),
+                        let probe = SystemProbe;
+                        let env = SavesEnv::new(&paths, &probe);
+                        let saves_game = SavesGame {
+                            app_name: game.app_name.clone(),
+                            title: game.title.clone(),
+                            runner: game.runner.clone(),
+                            steam_app_id: known_steam.clone(),
+                        };
+                        match list_backups(&env, &saves_game).into_iter().find_map(|b| backup_when(&b.when)) {
+                            Some(at) => Backup::At(at),
                             None => Backup::Never,
                         }
                     };

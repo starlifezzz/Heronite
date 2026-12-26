@@ -64,7 +64,7 @@ fn submenu_of(action: &GameAction) -> Option<Flyout> {
 
 /// Actions under the "Saves" row.
 fn in_saves(action: &GameAction) -> bool {
-    matches!(action, GameAction::Ludusavi | GameAction::AutoBackup { .. })
+    matches!(action, GameAction::BackupSave | GameAction::AutoBackup { .. })
 }
 
 /// Group and place in the group of an action in the context menu.
@@ -88,7 +88,7 @@ fn menu_place(action: &GameAction) -> (usize, u8) {
         A::EditGame => (2, 1),
         A::Metadata => (2, 2),
         A::OpenFolder => (2, 3),
-        A::Ludusavi | A::AutoBackup { .. } => (2, 4),
+        A::BackupSave | A::AutoBackup { .. } => (2, 4),
         A::Details | A::Covers | A::EditPlaytime | A::Epic(E::Sync) => (2, 5),
         A::Epic(E::Verify | E::Files) => (3, 0),
         A::Epic(E::Modify) => (3, 1),
@@ -161,6 +161,11 @@ pub(super) fn place_flyout(fly: Div, left: bool) -> Div {
 
 impl CollectionView {
     pub(super) fn open_context_menu(&mut self, key: SharedString, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if key.starts_with("save:") {
+            self.context_menu = None;
+            cx.notify();
+            return;
+        }
         let batch = self.sel.contains(&key);
         self.sel.pop = None;
         self.context_menu = Some(ContextMenuState { key, position, open: None, batch });
@@ -252,7 +257,7 @@ impl CollectionView {
         let (folded, actions): (Vec<_>, Vec<_>) = actions.into_iter().partition(|a| submenu_of(&a.action).is_some());
         let (saves, actions): (Vec<_>, Vec<_>) = actions.into_iter().partition(|a| in_saves(&a.action));
         let mut saves_row = self.saves_row(&key, saves, open == Some(Flyout::Saves), flyout_left, cx);
-        let saves_at = menu_place(&GameAction::Ludusavi);
+        let saves_at = menu_place(&GameAction::BackupSave);
         for a in actions {
             let place = menu_place(&a.action);
             // The sorted rows reach past the saves' place: put the row in.
@@ -648,7 +653,7 @@ impl CollectionView {
         if !open {
             return Some(row);
         }
-        let global_enabled = self.lib.as_ref().is_some_and(|l| l.settings.ludusavi.enabled);
+        let global_enabled = self.lib.as_ref().is_some_and(|l| matches!(l.settings.saves.mode(), heronite_data::models::SavesMode::Auto));
         let rows = actions.into_iter().map(|a| match a.action {
             GameAction::AutoBackup { on } => {
                 let k = key.clone();

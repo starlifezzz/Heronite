@@ -66,8 +66,7 @@
   "Logs of this app and your games": "Logs de esta app y de tus juegos",
   "Logs, folders and cache.": "Logs, carpetas y caché.",
   "Lost track of {title}: the launcher hit an internal error": "Se perdió el rastro de {title}: error interno del launcher",
-  "Ludusavi backup failed: {error}": "Error en la copia de Ludusavi: {error}",
-  "Ludusavi save backups and restoring them": "Copias de partidas guardadas con Ludusavi y su restauración",
+  "Save backup failed: {error}": "Error en la copia de guardados: {error}",
   "Scheduled copy of the data folder": "Copia programada de la carpeta de datos",
   "Metadata": "Metadatos",
   "Moving": "Moviendo",
@@ -91,7 +90,7 @@
   "Remove {title} from favourites": "Quitar {title} de favoritos",
   "Removing EOS Overlay": "Quitando EOS Overlay",
   "Removing {title} from Steam failed with:\n{error}": "Error al quitar {title} de Steam:\n{error}",
-  "Game saves backed up with Ludusavi after you close a game, and the folders a game's Saves tab restores them from.": "Partidas guardadas copiadas con Ludusavi al cerrar un juego, y las carpetas desde las que la pestaña Guardados de cada juego las restaura.",
+  "Game saves backed up after you close a game, and the folders a game's Saves tab restores them from.": "Partidas guardadas copiadas al cerrar un juego, y las carpetas desde las que la pestaña Guardados de cada juego las restaura.",
   "Saving after your game": "Guardando tras tu partida",
   "Scan ROMs…": "Escanear ROMs…",
   "Search the actions of {title}…": "Buscar acciones de {title}…",
@@ -253,5 +252,6 @@
   "Bring in the games that are not installed": "Traer los juegos que no están instalados",
   "They show as not installed, with their details, covers, status, play time and rating.": "Aparecen como no instalados, con sus detalles, portadas, estado, tiempo de juego y valoración.",
   "Bring in its Steam, Epic, GOG and other store games": "Traer sus juegos de Steam, Epic, GOG y otras tiendas",
-  "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "La app de su tienda los inicia, o {launcher} cuando es la única forma. Un juego que también tienes desde su tienda aquí aparece dos veces."
+  "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "La app de su tienda los inicia, o {launcher} cuando es la única forma. Un juego que también tienes desde su tienda aquí aparece dos veces.",
+  "Save backups, restores and a game's save folders": "Copias de guardados, restauraciones y carpetas de guardado de un juego"
 }

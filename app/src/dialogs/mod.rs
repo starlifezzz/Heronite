@@ -24,7 +24,6 @@ pub mod itch_files;
 pub mod launch_problem;
 pub mod launch_state;
 pub mod log_viewer;
-pub mod ludusavi_backup;
 pub mod manage_categories;
 pub mod manage_fields;
 pub mod manage_statuses;

@@ -66,8 +66,7 @@
   "Logs of this app and your games": "Logs dieser App und deiner Spiele",
   "Logs, folders and cache.": "Logs, Ordner und Cache.",
   "Lost track of {title}: the launcher hit an internal error": "{title} nicht mehr auffindbar: interner Fehler im Launcher",
-  "Ludusavi backup failed: {error}": "Ludusavi-Backup fehlgeschlagen: {error}",
-  "Ludusavi save backups and restoring them": "Ludusavi-Backups von Speicherständen und deren Wiederherstellung",
+  "Save backup failed: {error}": "Sicherung der Speicherstände fehlgeschlagen: {error}",
   "Scheduled copy of the data folder": "Geplante Kopie des Datenordners",
   "Metadata": "Metadaten",
   "Moving": "Verschiebe",
@@ -91,7 +90,7 @@
   "Remove {title} from favourites": "{title} aus Favoriten entfernen",
   "Removing EOS Overlay": "EOS Overlay wird entfernt",
   "Removing {title} from Steam failed with:\n{error}": "{title} konnte nicht aus Steam entfernt werden:\n{error}",
-  "Game saves backed up with Ludusavi after you close a game, and the folders a game's Saves tab restores them from.": "Speicherstände, die Ludusavi nach dem Schließen eines Spiels sichert, und die Ordner, aus denen der Tab Speicherstände eines Spiels sie wiederherstellt.",
+  "Game saves backed up after you close a game, and the folders a game's Saves tab restores them from.": "Speicherstände, die nach dem Schließen eines Spiels gesichert werden, und die Ordner, aus denen der Tab Speicherstände eines Spiels sie wiederherstellt.",
   "Saving after your game": "Sicherung nach deinem Spiel",
   "Scan ROMs…": "ROMs scannen…",
   "Search the actions of {title}…": "Aktionen von {title} durchsuchen…",
@@ -253,5 +252,6 @@
   "Bring in the games that are not installed": "Nicht installierte Spiele übernehmen",
   "They show as not installed, with their details, covers, status, play time and rating.": "Sie erscheinen als nicht installiert, mit Details, Covern, Status, Spielzeit und Bewertung.",
   "Bring in its Steam, Epic, GOG and other store games": "Seine Spiele von Steam, Epic, GOG und anderen Stores übernehmen",
-  "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "Die App ihres Stores startet sie, oder {launcher}, wenn es nicht anders geht. Ein Spiel, das du hier auch über seinen Store hast, erscheint doppelt."
+  "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "Die App ihres Stores startet sie, oder {launcher}, wenn es nicht anders geht. Ein Spiel, das du hier auch über seinen Store hast, erscheint doppelt.",
+  "Save backups, restores and a game's save folders": "Speicherstand-Backups, Wiederherstellen und Speicherordner eines Spiels"
 }

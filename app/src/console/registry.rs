@@ -20,7 +20,6 @@ pub fn hook_for(view: &AnyView) -> Option<PadHook> {
         crate::dialogs::restore_removed::RestoreRemovedDialog,
         crate::dialogs::quit_confirm::QuitConfirmDialog,
         crate::dialogs::hidden_pin::HiddenPinDialog,
-        crate::dialogs::ludusavi_backup::LudusaviBackupDialog,
         crate::dialogs::epic_import::EpicImportPicker,
         crate::dialogs::store_import::StoreImportPicker,
         crate::dialogs::epic_modify::EpicModifyDialog,
@@ -43,6 +42,7 @@ pub fn hook_for(view: &AnyView) -> Option<PadHook> {
         crate::console::ext_surface::ExtSurfaceView,
         crate::console::ext_settings::ExtensionsConsole,
         crate::dialogs::extensions_manager::PermissionPromptDialog,
+        crate::dialogs::save_backups::OrphanSaveDialog,
         crate::dialogs::extensions_manager::ExtQuestionDialog,
     );
     None
