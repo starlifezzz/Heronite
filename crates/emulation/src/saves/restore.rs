@@ -3,7 +3,6 @@
 
 #[cfg(not(windows))]
 use std::fs;
-#[cfg(not(windows))]
 use std::path::Path;
 
 use heronite_i18n::tr;
