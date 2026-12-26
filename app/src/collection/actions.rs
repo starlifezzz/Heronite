@@ -1,12 +1,15 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use heronite_data::custom_fields::{self, CustomFields};
 use heronite_data::organize::{GroupBy, SMART_SECTION};
-use heronite_data::FacetKind;
+use heronite_data::{smart_groups, FacetKind};
 use heronite_i18n::tr;
 use heronite_launch::LaunchEvent;
 
+use super::grid::Opening;
 use super::vm::{self, GroupVm, ListItem};
 use super::{data, CollectionView, ToastAction};
+use crate::dialogs::custom_fields::{CustomFieldsDialog, OfGame};
 use crate::services::launch_blocker::{launch_blocker, Blocker};
 
 impl CollectionView {
@@ -51,6 +54,39 @@ impl CollectionView {
         let Some(ctx) = self.dialog_ctx() else { return };
         let view = cx.new(|cx| crate::dialogs::manage_statuses::ManageStatusesDialog::new(ctx, window, cx));
         self.open_dialog(view, cx);
+    }
+
+    /// The user's own fields; from the page of `game`, with its values.
+    pub(super) fn open_custom_fields(&mut self, game: Option<OfGame>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_menu = None;
+        self.context_menu = None;
+        let Some(ctx) = self.dialog_ctx() else { return };
+        let view = cx.new(|cx| CustomFieldsDialog::new(ctx, game, window, cx));
+        self.open_dialog(view, cx);
+    }
+
+    /// The custom fields removed since the library was loaded last (`before`)
+    /// leave the filters, the saved views, the smart categories and the hidden rows.
+    pub(super) fn forget_removed_fields(&mut self, before: &CustomFields, now: &CustomFields) {
+        let removed = now.removed_since(before);
+        if removed.is_empty() {
+            return;
+        }
+        let gone = |filter: &str| removed.iter().any(|id| custom_fields::is_filter_of(filter, id));
+        let mut changed = self.ui.forget_facet_values(FacetKind::Custom, &gone);
+        for id in &removed {
+            changed |= self.ui.detail_rows_hidden.remove(&vm::custom_row_key(id));
+        }
+        if changed {
+            self.save_ui();
+        }
+        let mut groups = self.smart_groups.groups.clone();
+        if smart_groups::forget_names(&mut groups, smart_groups::Field::Facet(FacetKind::Custom), &gone) {
+            match smart_groups::save(&self.data_paths, &groups) {
+                Ok(()) => self.smart_groups = smart_groups::SmartGroups::load(&self.data_paths),
+                Err(err) => log::warn!("saving the smart categories: {err:#}"),
+            }
+        }
     }
 
     pub(super) fn refresh_groups(&mut self) {
@@ -430,16 +466,50 @@ impl CollectionView {
         self.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
     }
 
-    pub(super) fn reveal_selected(&mut self) {
-        let Some(sel) = self.selected.clone() else { return };
-        let ix = self.items.iter().position(|it| match *it {
+    /// The row of the list with the selected game's card.
+    fn row_of_selected(&self) -> Option<usize> {
+        let sel = self.selected.as_ref()?;
+        self.items.iter().position(|it| match *it {
             ListItem::Row { group, start } => {
                 let g = &self.groups[group];
-                g.cards[start..(start + self.columns).min(g.cards.len())].iter().any(|c| c.key == sel)
+                g.cards[start..(start + self.columns).min(g.cards.len())].iter().any(|c| c.key == *sel)
             }
             _ => false,
-        });
-        if let Some(ix) = ix {
+        })
+    }
+
+    /// A step of opening the list at the selected game ([`Opening`]), on each
+    /// frame until its row is in place: the columns may be new ones, and how
+    /// tall a row is shows once one was drawn.
+    pub(super) fn open_at_selected(&mut self, window: &mut Window) {
+        match std::mem::take(&mut self.grid.opening) {
+            Opening::Done => {}
+            Opening::Row => {
+                let Some(ix) = self.row_of_selected() else { return };
+                self.list_state.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                self.grid.opening = Opening::Room(8);
+                window.request_animation_frame();
+            }
+            Opening::Room(left) => {
+                let Some(ix) = self.row_of_selected() else { return };
+                if let Some(at) = self.room_above(ix) {
+                    self.list_state.scroll_to(at);
+                } else if left > 0 {
+                    self.grid.opening = Opening::Room(left - 1);
+                    window.request_animation_frame();
+                }
+            }
+        }
+    }
+
+    pub(super) fn reveal_selected(&mut self) {
+        if let Some(ix) = self.row_of_selected() {
+            // Expanding the bar shrinks the grid before the next layout. The
+            // old viewport may still report this row as entirely visible.
+            if self.grid.bar_expanded {
+                self.list_state.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+                return;
+            }
             let viewport = self.list_state.viewport_bounds();
             if viewport.size.height > px(0.) && self.list_state.bounds_for_item(ix).is_some() {
                 self.list_state.scroll_to_reveal_item(ix);

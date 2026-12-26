@@ -1,5 +1,8 @@
 //! Data layer: the files of the data folder (`~/.local/share/heronite`).
 
+// `Appearance` saves its settings with one long `json!`.
+#![recursion_limit = "256"]
+
 pub mod ffmpeg;
 pub mod json_store;
 pub mod models;
@@ -26,6 +29,7 @@ pub mod console_art;
 pub mod console_theme;
 pub mod copies;
 pub mod cover_family;
+pub mod custom_fields;
 pub mod details_url;
 pub mod field_names;
 pub mod focus;
@@ -57,6 +61,7 @@ pub mod quick_launch_prefs;
 pub mod ratings;
 pub mod removed_games;
 pub mod replay_prefs;
+pub mod rich_text;
 pub mod scan_hidden;
 pub mod screenshot_prefs;
 pub mod sessions;
