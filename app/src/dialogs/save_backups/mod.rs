@@ -875,15 +875,15 @@ mod tests {
         assert_eq!(view.game.steam_app_id, None);
         assert!(!view.installed);
         assert!(view.learned.is_empty());
-        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("Off, as in Settings → Saves."));
+        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("Off, as in Settings → Game saves."));
         view.auto_backup = Some(true);
-        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("On for this game, whatever Settings → Saves says."));
+        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("On for this game, whatever Settings → Game saves says."));
         view.auto_backup = Some(false);
-        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("Off for this game, whatever Settings → Saves says."));
+        assert_eq!(view.auto_backup_summary(), heronite_i18n::tr!("Off for this game, whatever Settings → Game saves says."));
 
         fs::write(paths.collection_settings(), r#"{"saves":{"mode":"auto"}}"#).unwrap();
         let auto_view = SaveBackupsView::new_orphan(paths.clone(), &orphan);
         assert!(auto_view.auto_backup_global);
-        assert_eq!(auto_view.auto_backup_summary(), heronite_i18n::tr!("On, as in Settings → Saves."));
+        assert_eq!(auto_view.auto_backup_summary(), heronite_i18n::tr!("On, as in Settings → Game saves."));
     }
 }
