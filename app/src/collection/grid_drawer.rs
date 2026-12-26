@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use heronite_data::ui_state::GridArt;
 use heronite_images::Variant;
 use heronite_package::ui_parts::UiPart;
 use heronite_themes::layout::{LayoutTarget, LayoutTree};
@@ -22,10 +23,22 @@ const COVER_W: f32 = 112.;
 /// How far the cover reaches up into the art.
 const COVER_OVERLAP: f32 = 96.;
 
+/// What stays under the art in the panel, for Play and the first of the details.
+const BODY_MIN: f32 = 240.;
+
 impl CollectionView {
     /// The grid across the body, with the drawer over its right side.
     pub(super) fn render_grid_body(&mut self, grid_w: f32, vw: f32, vh: f32, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let list = self.render_list_column(grid_w, super::list_view::ListSurface::Default, cx);
+        let bar_mode = self.drawer_is_bar();
+        if !bar_mode || !self.drawer_open() {
+            self.grid.bar_expanded = false;
+        }
+        if bar_mode {
+            // The bar takes its height from the grid, the whole width left to the covers.
+            let bar = if self.drawer_open() { self.render_grid_bar(vw, vh, scale, cx) } else { None };
+            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().flex().child(list)).children(bar).into_any_element();
+        }
         let (drawer, edge) = if self.drawer_open() {
             let drawer = self.render_grid_drawer(self.panel_width(Panel::Drawer, vw), vw, vh, scale, cx);
             (drawer, Some(self.resize_handle(Panel::Drawer, vw, cx)))
@@ -37,14 +50,7 @@ impl CollectionView {
 
     /// `vw`: the window's width (the layout's `window.width`).
     fn render_grid_drawer(&mut self, width: f32, vw: f32, vh: f32, scale: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let layout = super::theme_layout::layout_of(LayoutTarget::Drawer);
-        let vm = self.with_late_rows(self.focus.clone()?, layout.as_ref().is_none_or(|(_, tree)| tree.has_widget("game.dlc")));
-        // Shorter art on short windows, so the controls stay in sight.
-        let hero_h = (vh * 0.22).clamp(150., 220.);
-        let content = match layout {
-            Some((drawn, tree)) => vec![self.render_theme_drawer(&drawn, &tree, &vm, (width, vw), vh, hero_h, scale, cx)],
-            None => self.drawer_content(vm, width, vh, hero_h, scale, cx),
-        };
+        let content = self.grid_drawer_content(width, vw, vh, scale, cx)?;
         // Floating over the cards (`DrawerMode::Overlay`), a shadow sets it apart from them.
         let overlay = self.drawer_overlays();
         let panel = crate::ui::glass::glass_panel(theme::R_DRAWER)
@@ -71,6 +77,63 @@ impl CollectionView {
         } else {
             panel.into_any_element()
         })
+    }
+
+    /// Shared by the side drawer and the expanded bottom bar, including themed layouts.
+    pub(super) fn grid_drawer_content(
+        &mut self,
+        width: f32,
+        vw: f32,
+        vh: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        let layout = super::theme_layout::layout_of(LayoutTarget::Drawer);
+        let vm = self.with_late_rows(self.focus.clone()?, layout.as_ref().is_none_or(|(_, tree)| tree.has_widget("game.dlc")));
+        let hero_h = self.drawer_hero_h(&vm.key, width, vh, scale);
+        Some(match layout {
+            Some((drawn, tree)) => vec![self.render_theme_drawer(&drawn, &tree, &vm, (width, vw), vh, hero_h, scale, cx)],
+            None => self.drawer_content(vm, width, vh, hero_h, scale, cx),
+        })
+    }
+
+    /// The lowest art, on short windows, so the controls stay in sight.
+    fn banner_h(&self, vh: f32) -> f32 {
+        (vh * 0.22).clamp(if self.grid.bar_expanded { 124. } else { 150. }, 220.)
+    }
+
+    /// The height of the art at the top of the details, in the shape picked in View options.
+    fn drawer_hero_h(&mut self, key: &SharedString, width: f32, vh: f32, scale: f32) -> f32 {
+        let banner = self.banner_h(vh);
+        match self.ui.grid_art {
+            GridArt::Auto => banner,
+            // The banner keeps the place until the picture is there.
+            GridArt::Whole => self.whole_art(key, width, vh, scale).map_or(banner, |(_, h)| h),
+            // Cut again where the panel has no room for all of it.
+            shape => shape.aspect().map_or(banner, |a| width / a).min(self.art_max_h(vh)),
+        }
+    }
+
+    /// How tall the art may be: the panel keeps [`BODY_MIN`] under it, and
+    /// the banner fits any panel.
+    fn art_max_h(&self, vh: f32) -> f32 {
+        let body = vh - f32::from(theme::HEADER_H);
+        let panel = if self.grid.bar_expanded { super::grid_bar::expanded_h(body) } else { body } - DRAWER_INSET;
+        let cover = COVER_W * self.cover_aspect - COVER_OVERLAP;
+        (panel - cover - BODY_MIN).max(self.banner_h(vh))
+    }
+
+    /// The game's hero art uncropped, and its height at `width`.
+    fn whole_art(&mut self, key: &SharedString, width: f32, vh: f32, scale: f32) -> Option<(ImageSource, f32)> {
+        let max_h = self.art_max_h(vh);
+        let (pw, ph) = ((width * scale).round() as u32, (max_h * scale).round() as u32);
+        let (variant, suffix) = whole_cover::variant(true);
+        let id = SharedString::from(format!("{}{suffix}", drawer_art_id(key, pw, ph)));
+        let art = &self.art;
+        let img = self.images.get_or_request(&id, || art.stage(key), pw, ph, variant, 300)?;
+        let (w, h) = whole_cover::size_of(Some(&ImageSource::Render(img.clone())))?;
+        let shown = (width * h as f32 / w as f32).clamp(COVER_OVERLAP + 16., max_h);
+        Some((ImageSource::Render(img), shown))
     }
 
     #[allow(clippy::too_many_arguments, reason = "the drawer's sizes, as `render_grid_drawer` has them")]
@@ -119,7 +182,16 @@ impl CollectionView {
         r.id_prefix = "drawer".into();
         r.available_widgets = Some(avail);
         let el = r.render(&root);
-        div().relative().flex().flex_col().flex_1().min_h_0().child(el).into_any_element()
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            // Without the art header, leave space for the bar controls above the theme's widgets.
+            .when(self.grid.bar_expanded && !contents.has("drawer.head"), |d| d.pt(px(52.)))
+            .child(el)
+            .into_any_element()
     }
 
     fn drawer_content(&mut self, vm: FocusVm, width: f32, vh: f32, hero_h: f32, scale: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -129,7 +201,7 @@ impl CollectionView {
             self.build_ext_widgets(heronite_ext::manifest::WidgetTarget::Drawer, &vm.key, cx).into_iter().collect();
         ext_panels.sort_by(|a, b| a.0.cmp(&b.0));
         let inner_w = width - 2. * PAD;
-        let head = self.drawer_head(&vm, width, hero_h, scale, cx);
+        let head = self.drawer_head(&vm, (width, vh), hero_h, scale, cx);
 
         // The store's progress and Update of the copy Play acts on (`vm.installed` is its).
         let epic = self.epic_focus(&self.acting_key(&vm.key), vm.installed, cx);
@@ -221,9 +293,14 @@ impl CollectionView {
         vec![head.into_any_element(), body.into_any_element()]
     }
 
-    pub(super) fn drawer_head(&mut self, vm: &FocusVm, width: f32, hero_h: f32, scale: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn drawer_head(&mut self, vm: &FocusVm, (width, vh): (f32, f32), hero_h: f32, scale: f32, cx: &mut Context<Self>) -> Div {
         let r = px(theme::r_drawer());
-        let hero = self.drawer_art(&vm.key, width, hero_h, scale);
+        let whole = (self.ui.grid_art == GridArt::Whole).then(|| self.whole_art(&vm.key, width, vh, scale)).flatten();
+        // Whole stays whole where its height is capped, with room at its sides.
+        let fit = if whole.is_some() { ObjectFit::Contain } else { ObjectFit::Cover };
+        let hero = whole.map(|(src, _)| src).or_else(|| self.drawer_art(&vm.key, width, hero_h, scale));
+        // The fade is as long on tall art as on the banner: the rest of the picture stays clear.
+        let clear = 1. - (1. - 0.35) * (self.banner_h(vh) / hero_h).min(1.);
         let cover_h = COVER_W * self.cover_aspect;
         let whole = whole_cover::on();
         let cover = self.tall_cover(&vm.cover_key, COVER_W, cover_h, scale, 200, whole);
@@ -244,25 +321,29 @@ impl CollectionView {
                     .h(px(hero_h))
                     .rounded_t(r)
                     .bg(theme::ink_a(0.04))
-                    .children(hero.map(|src| img(src).size_full().rounded_t(r).object_fit(ObjectFit::Cover)))
+                    // With no shape given, an image is as tall as its file asks for.
+                    .children(hero.map(|src| img(src).size_full().aspect_ratio(width / hero_h).rounded_t(r).object_fit(fit)))
                     .child(div().absolute().inset_0().rounded_t(r).bg(linear_gradient(
                         180.,
-                        linear_color_stop(theme::drawer_fade(0.), 0.35),
+                        linear_color_stop(theme::drawer_fade(0.), clear),
                         linear_color_stop(fade, 1.),
                     ))),
             )
-            .child(
-                close_button("grid-drawer-close")
-                    .absolute()
-                    .top(px(12.))
-                    .right(px(12.))
-                    .bg(theme::art_button_fill())
-                    .tooltip(crate::ui::tooltip(tr!("Close")))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.grid.drawer_closed = true;
-                        cx.notify();
-                    })),
-            )
+            // The expanded bar puts its own pair of controls above even a headless layout.
+            .when(!self.grid.bar_expanded, |d| {
+                d.child(
+                    close_button("grid-drawer-close")
+                        .absolute()
+                        .top(px(12.))
+                        .right(px(12.))
+                        .bg(theme::art_button_fill())
+                        .tooltip(crate::ui::tooltip(tr!("Close")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.grid.drawer_closed = true;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 div()
                     .absolute()
@@ -330,16 +411,21 @@ impl CollectionView {
         self.images.get_or_request(&id, || art.stage(key), pw, ph, Variant::Cover, 300).map(ImageSource::Render)
     }
 
+    pub(super) fn drawer_sessions(&mut self, key: &SharedString) -> SharedString {
+        let sessions = self.timeline_days(key).map(|days| days.iter().map(|d| d.sessions).sum::<usize>()).filter(|n| *n > 0);
+        sessions.map_or_else(|| "—".into(), |n| SharedString::from(n.to_string()))
+    }
+
     /// Played, last played and sessions, as three tiles.
     fn drawer_numbers(&mut self, vm: &FocusVm) -> Div {
-        let sessions = self.timeline_days(&vm.key).map(|days| days.iter().map(|d| d.sessions).sum::<usize>().to_string());
+        let sessions = self.drawer_sessions(&vm.key);
         let last = vm.last_played.clone().unwrap_or_else(|| tr!("Never").into());
         div()
             .flex()
             .gap(px(8.))
             .child(number_tile(tr!("Played"), vm.playtime.clone()))
             .child(number_tile(tr!("Last played"), last))
-            .child(number_tile(tr!("Sessions"), sessions.unwrap_or_else(|| "—".into()).into()))
+            .child(number_tile(tr!("Sessions"), sessions))
     }
 }
 

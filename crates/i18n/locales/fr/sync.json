@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "Le mode automatique n’envoie rien pendant une partie. Les jeux installés, les préfixes Wine, les paramètres des jeux et les connexions aux boutiques restent toujours sur chaque PC.",
   "Automatic · {place}": "Automatique · {place}",
   "Backup zips": "Copies de sauvegarde ZIP",
-  "Backups are off: choose a backup folder in Settings → Backups.": "Les copies de sauvegarde sont désactivées : choisissez un dossier dans Paramètres → Copies de sauvegarde.",
   "Bring back from": "Récupérer depuis",
   "Bring here": "Récupérer ici",
   "Bringing the backup…": "Récupération de la copie de sauvegarde…",
@@ -25,8 +24,6 @@
   "Cancelled.": "Annulé.",
   "Changes since the last sync": "Modifications depuis la dernière synchronisation",
   "Checking what is in the cloud…": "Vérification du contenu du cloud…",
-  "Choose a backup folder in Settings → Backups first.": "Choisissez d’abord un dossier dans Paramètres → Copies de sauvegarde.",
-  "Choose a screenshots folder in Settings → Screenshots first.": "Choisissez d’abord un dossier de captures d’écran dans Paramètres → Captures d’écran.",
   "Choose what goes, and when": "Choisissez les éléments à envoyer et quand",
   "Choose where and connect": "Choisissez la destination et connectez-vous",
   "Choose where to sync first.": "Choisissez d’abord où synchroniser.",
@@ -149,5 +146,8 @@
   "{n} play times": "{n} temps de jeu",
   "Backups of your games' saves, only what changed.": "Copies de sauvegarde des sauvegardes de vos jeux, uniquement ce qui a changé.",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "Vont uniquement dans le dossier des copies des sauvegardes : les dossiers de sauvegarde propres à vos jeux ne sont pas modifiés. Restaurez un jeu depuis son onglet Sauvegardes quand vous le souhaitez.",
-  "Save backups go up after each game.": "Les copies des sauvegardes sont envoyées après chaque jeu."
+  "Save backups go up after each game.": "Les copies des sauvegardes sont envoyées après chaque jeu.",
+  "Backups are off: choose a backup folder in {place}.": "Les copies de sauvegarde sont désactivées : choisissez un dossier dans {place}.",
+  "Choose a backup folder in {place} first.": "Choisissez d’abord un dossier dans {place}.",
+  "Choose a screenshots folder in {place} first.": "Choisissez d’abord un dossier de captures d’écran dans {place}."
 }

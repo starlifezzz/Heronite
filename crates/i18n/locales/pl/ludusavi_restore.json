@@ -27,12 +27,8 @@
   "No file on this PC is replaced.": "Żaden plik na tym komputerze nie zostanie zastąpiony.",
   "No save files were found for this game.": "Nie znaleziono plików zapisu tej gry.",
   "Nothing in this backup belongs in the game's prefix or folders.": "Żaden plik z tej kopii nie należy do prefiksu ani folderów gry.",
-  "Off for this game, whatever Settings → Saves says.": "Wyłączone dla tej gry niezależnie od opcji w sekcji Ustawienia → Zapisy.",
-  "Off, as in Settings → Saves.": "Wyłączone zgodnie z ustawieniem w sekcji Ustawienia → Zapisy.",
   "Old backups are read-only.": "Stare kopie zapasowe są tylko do odczytu.",
   "Old format · read-only": "Stary format · tylko do odczytu",
-  "On for this game, whatever Settings → Saves says.": "Włączone dla tej gry niezależnie od opcji w sekcji Ustawienia → Zapisy.",
-  "On, as in Settings → Saves.": "Włączone zgodnie z ustawieniem w sekcji Ustawienia → Zapisy.",
   "Prefix: {file}": "Prefiks: {file}",
   "Press A again to delete it. This cannot be undone.": "Naciśnij A ponownie, aby usunąć. Tej operacji nie można cofnąć.",
   "Reading the backup…": "Odczytywanie kopii zapasowej…",
@@ -81,5 +77,9 @@
   "Learned save locations": "Nauczone lokalizacje zapisu",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Brak nauczonych lokalizacji zapisu. Foldery zapisu gry są uczone, gdy podczas jej działania zmieniają się w nich pliki.",
   "No new save locations found in Ludusavi's manifest.": "Nie znaleziono nowych lokalizacji zapisu w manifeście Ludusavi.",
-  "verified": "zweryfikowano"
+  "verified": "zweryfikowano",
+  "saves|Off for this game, whatever {place} says.": "Wyłączone dla tej gry niezależnie od opcji w sekcji {place}.",
+  "saves|Off, as in {place}.": "Wyłączone zgodnie z ustawieniem w sekcji {place}.",
+  "saves|On for this game, whatever {place} says.": "Włączone dla tej gry niezależnie od opcji w sekcji {place}.",
+  "saves|On, as in {place}.": "Włączone zgodnie z ustawieniem w sekcji {place}."
 }

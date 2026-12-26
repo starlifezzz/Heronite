@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "Otomatik gönderim oyun sırasında yapılmaz. Yüklü oyunlar, Wine prefix’leri, oyun ayarları ve mağaza oturumları her bilgisayarda ayrı kalır.",
   "Automatic · {place}": "Otomatik · {place}",
   "Backup zips": "Yedek ZIP dosyaları",
-  "Backups are off: choose a backup folder in Settings → Backups.": "Yedeklemeler kapalı. Ayarlar → Yedekler bölümünden yedek klasörünü seçin.",
   "Bring back from": "Şuradan geri getir",
   "Bring here": "Buraya getir",
   "Bringing the backup…": "Yedek getiriliyor…",
@@ -25,8 +24,6 @@
   "Cancelled.": "İptal edildi.",
   "Changes since the last sync": "Son eşitlemeden bu yana yapılan değişiklikler",
   "Checking what is in the cloud…": "Buluttakiler kontrol ediliyor…",
-  "Choose a backup folder in Settings → Backups first.": "Önce Ayarlar → Yedekler bölümünde bir yedek klasörü seçin.",
-  "Choose a screenshots folder in Settings → Screenshots first.": "Önce Ayarlar → Ekran görüntüleri bölümünden bir ekran görüntüsü klasörü seçin.",
   "Choose what goes, and when": "Nelerin ne zaman temizleneceğini seçin",
   "Choose where and connect": "Konumu seçip bağlanın",
   "Choose where to sync first.": "Önce eşitlemenin nereye yapılacağını seçin.",
@@ -149,5 +146,8 @@
   "{n} play times": "{n} oynama süresi",
   "Backups of your games' saves, only what changed.": "Oyunlarınızın kayıtlarının yedekleri, yalnızca değişen kısım.",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "Yalnızca kayıt yedeği klasörüne gider: oyunların kendi kayıt klasörlerine dokunulmaz. Geri yüklemek istediğinizde oyunu Kayıtlar sekmesinden geri yükleyin.",
-  "Save backups go up after each game.": "Kayıt yedekleri her oyundan sonra yüklenir."
+  "Save backups go up after each game.": "Kayıt yedekleri her oyundan sonra yüklenir.",
+  "Backups are off: choose a backup folder in {place}.": "Yedeklemeler kapalı. {place} bölümünden yedek klasörünü seçin.",
+  "Choose a backup folder in {place} first.": "Önce {place} bölümünde bir yedek klasörü seçin.",
+  "Choose a screenshots folder in {place} first.": "Önce {place} bölümünden bir ekran görüntüsü klasörü seçin."
 }

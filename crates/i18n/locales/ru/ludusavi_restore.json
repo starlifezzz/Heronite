@@ -11,10 +11,6 @@
   "Files to restore": "Файлы для восстановления",
   "Game folder: {file}": "Папка игры: {file}",
   "Game saves": "Сохранения игр",
-  "On, as in Settings → Saves.": "Включено (как в «Настройки → Сохранения»).",
-  "Off, as in Settings → Saves.": "Отключено (как в «Настройки → Сохранения»).",
-  "On for this game, whatever Settings → Saves says.": "Включено для этой игры независимо от параметра в «Настройки → Сохранения».",
-  "Off for this game, whatever Settings → Saves says.": "Отключено для этой игры независимо от параметра в «Настройки → Сохранения».",
   "Last restore: {when}. A copy of what it replaced is kept.": "Последнее восстановление: {when}. Резервная копия заменённых файлов сохранена.",
   "Lock": "Заблокировать",
   "Locked backups are never removed": "Заблокированные копии никогда не удаляются",
@@ -81,5 +77,9 @@
   "Learned save locations": "Изученные расположения сохранений",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Пока нет изученных расположений сохранений. Папки сохранений игры изучаются, когда во время её работы в них изменяются файлы.",
   "No new save locations found in Ludusavi's manifest.": "В манифесте Ludusavi не найдено новых расположений сохранений.",
-  "verified": "подтверждено"
+  "verified": "подтверждено",
+  "saves|On, as in {place}.": "Включено (как в «{place}»).",
+  "saves|Off, as in {place}.": "Отключено (как в «{place}»).",
+  "saves|On for this game, whatever {place} says.": "Включено для этой игры независимо от параметра в «{place}».",
+  "saves|Off for this game, whatever {place} says.": "Отключено для этой игры независимо от параметра в «{place}»."
 }

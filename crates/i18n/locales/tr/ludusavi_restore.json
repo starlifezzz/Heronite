@@ -11,10 +11,6 @@
   "Files to restore": "Geri yüklenecek dosyalar",
   "Game folder: {file}": "Oyun klasörü: {file}",
   "Game saves": "Oyun kayıtları",
-  "On, as in Settings → Saves.": "Ayarlar → Kayıtlar’da olduğu gibi açık.",
-  "Off, as in Settings → Saves.": "Ayarlar → Kayıtlar bölümündeki gibi kapalı.",
-  "On for this game, whatever Settings → Saves says.": "Ayarlar → Kayıtlar bölümündeki seçimden bağımsız olarak bu oyunda açık.",
-  "Off for this game, whatever Settings → Saves says.": "Ayarlar → Kayıtlar bölümündeki seçimden bağımsız olarak bu oyun için kapalı.",
   "Last restore: {when}. A copy of what it replaced is kept.": "Son geri yükleme: {when}. Üzerine yazılanların bir kopyası saklanır.",
   "Lock": "Kilitle",
   "Locked backups are never removed": "Kilitli yedekler hiçbir zaman kaldırılmaz",
@@ -81,5 +77,9 @@
   "Learned save locations": "Öğrenilen kayıt konumları",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Henüz öğrenilen kayıt konumu yok. Bir oyunun kayıt klasörleri, oyun çalışırken içlerindeki dosyalar değiştiğinde öğrenilir.",
   "No new save locations found in Ludusavi's manifest.": "Ludusavi manifestinde yeni kayıt konumu bulunamadı.",
-  "verified": "doğrulandı"
+  "verified": "doğrulandı",
+  "saves|On, as in {place}.": "{place} bölümündeki gibi açık.",
+  "saves|Off, as in {place}.": "{place} bölümündeki gibi kapalı.",
+  "saves|On for this game, whatever {place} says.": "{place} bölümündeki seçimden bağımsız olarak bu oyunda açık.",
+  "saves|Off for this game, whatever {place} says.": "{place} bölümündeki seçimden bağımsız olarak bu oyun için kapalı."
 }

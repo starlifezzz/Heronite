@@ -11,10 +11,6 @@
   "Files to restore": "Fichiers à restaurer",
   "Game folder: {file}": "Dossier du jeu : {file}",
   "Game saves": "Sauvegardes de jeux",
-  "On, as in Settings → Saves.": "Activée, comme dans Paramètres → Sauvegardes.",
-  "Off, as in Settings → Saves.": "Désactivée, comme dans Paramètres → Sauvegardes.",
-  "On for this game, whatever Settings → Saves says.": "Activée pour ce jeu, quels que soient les réglages dans Paramètres → Sauvegardes.",
-  "Off for this game, whatever Settings → Saves says.": "Désactivée pour ce jeu, quels que soient les réglages dans Paramètres → Sauvegardes.",
   "Last restore: {when}. A copy of what it replaced is kept.": "Dernière restauration : {when}. Une copie des éléments remplacés est conservée.",
   "Lock": "Verrouiller",
   "Locked backups are never removed": "Les copies de sauvegarde verrouillées ne sont jamais supprimées",
@@ -81,5 +77,9 @@
   "Learned save locations": "Emplacements de sauvegarde appris",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Aucun emplacement de sauvegarde appris pour l'instant. Les dossiers de sauvegarde d'un jeu sont appris lorsque des fichiers y changent pendant son exécution.",
   "No new save locations found in Ludusavi's manifest.": "Aucun nouvel emplacement de sauvegarde trouvé dans le manifeste de Ludusavi.",
-  "verified": "vérifié"
+  "verified": "vérifié",
+  "saves|On, as in {place}.": "Activée, comme dans {place}.",
+  "saves|Off, as in {place}.": "Désactivée, comme dans {place}.",
+  "saves|On for this game, whatever {place} says.": "Activée pour ce jeu, quels que soient les réglages dans {place}.",
+  "saves|Off for this game, whatever {place} says.": "Désactivée pour ce jeu, quels que soient les réglages dans {place}."
 }

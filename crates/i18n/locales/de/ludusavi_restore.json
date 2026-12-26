@@ -11,10 +11,6 @@
   "Files to restore": "Wiederherzustellende Dateien",
   "Game folder: {file}": "Spielordner: {file}",
   "Game saves": "Speicherstände",
-  "On, as in Settings → Saves.": "An, wie in Einstellungen → Speicherstände.",
-  "Off, as in Settings → Saves.": "Aus, wie in Einstellungen → Speicherstände.",
-  "On for this game, whatever Settings → Saves says.": "Für dieses Spiel an, egal was unter Einstellungen → Speicherstände steht.",
-  "Off for this game, whatever Settings → Saves says.": "Für dieses Spiel aus, egal was unter Einstellungen → Speicherstände steht.",
   "Last restore: {when}. A copy of what it replaced is kept.": "Letzte Wiederherstellung: {when}. Eine Kopie des Ersetzten bleibt erhalten.",
   "Lock": "Sperren",
   "Locked backups are never removed": "Gesperrte Backups werden nie entfernt",
@@ -81,5 +77,9 @@
   "Learned save locations": "Gelernte Speicherorte",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Noch keine gelernten Speicherorte. Die Speicherordner eines Spiels werden erlernt, wenn sich während der Ausführung Dateien darin ändern.",
   "No new save locations found in Ludusavi's manifest.": "Keine neuen Speicherorte im Ludusavi-Manifest gefunden.",
-  "verified": "verifiziert"
+  "verified": "verifiziert",
+  "saves|On, as in {place}.": "An, wie in {place}.",
+  "saves|Off, as in {place}.": "Aus, wie in {place}.",
+  "saves|On for this game, whatever {place} says.": "Für dieses Spiel an, egal was unter {place} steht.",
+  "saves|Off for this game, whatever {place} says.": "Für dieses Spiel aus, egal was unter {place} steht."
 }

@@ -18,7 +18,7 @@ use heronite_emulation::saves::{
     target_for_game, BackupEntry, BackupReason, RestoreOutcome, RestoreTarget, SavesBackupResult, SavesEnv, SavesGame,
 };
 use heronite_emulation::settings_ext::{remove_learned_save, set_saves_auto_backup_override};
-use heronite_i18n::tr;
+use heronite_i18n::{tr, trc};
 use heronite_launch::SystemProbe;
 
 use super::settings_panel::logic::{GameFacts, RunKind};
@@ -239,6 +239,7 @@ impl SaveBackupsView {
             confirm_delete: None,
             console_backup: None,
             console_list: Default::default(),
+            console_active: true,
             layer: Default::default(),
             auto_backup_global: saves.mode() == SavesMode::Auto,
             auto_backup: None,
@@ -247,12 +248,13 @@ impl SaveBackupsView {
         }
     }
 
-    pub(super) fn auto_backup_summary(&self) -> &'static str {
+    pub(super) fn auto_backup_summary(&self) -> String {
+        let place = crate::pages::settings::Section::Saves.place();
         match (self.auto_backup, self.auto_backup_global) {
-            (None, true) => tr!("On, as in Settings → Saves."),
-            (None, false) => tr!("Off, as in Settings → Saves."),
-            (Some(true), _) => tr!("On for this game, whatever Settings → Saves says."),
-            (Some(false), _) => tr!("Off for this game, whatever Settings → Saves says."),
+            (None, true) => trc!("saves", "On, as in {place}.", place),
+            (None, false) => trc!("saves", "Off, as in {place}.", place),
+            (Some(true), _) => trc!("saves", "On for this game, whatever {place} says.", place),
+            (Some(false), _) => trc!("saves", "Off for this game, whatever {place} says.", place),
         }
     }
 

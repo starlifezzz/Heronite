@@ -11,10 +11,6 @@
   "Files to restore": "要还原的文件",
   "Game folder: {file}": "游戏文件夹：{file}",
   "Game saves": "游戏存档",
-  "On, as in Settings → Saves.": "开启，同“设置 → 存档”。",
-  "Off, as in Settings → Saves.": "关闭，同“设置 → 存档”。",
-  "On for this game, whatever Settings → Saves says.": "对此游戏开启，无论“设置 → 存档”如何设置。",
-  "Off for this game, whatever Settings → Saves says.": "对此游戏关闭，无论“设置 → 存档”如何设置。",
   "Last restore: {when}. A copy of what it replaced is kept.": "上次还原：{when}。被替换的内容保留了副本。",
   "Lock": "锁定",
   "Locked backups are never removed": "已锁定的备份永不被移除",
@@ -81,5 +77,9 @@
   "Learned save locations": "已学习的存档位置",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "尚未学习任何存档位置。游戏运行时，如果其存档文件夹中的文件发生变化，就会学习该位置。",
   "No new save locations found in Ludusavi's manifest.": "在 Ludusavi 的清单中未找到新的存档位置。",
-  "verified": "已验证"
+  "verified": "已验证",
+  "saves|On, as in {place}.": "开启，同“{place}”。",
+  "saves|Off, as in {place}.": "关闭，同“{place}”。",
+  "saves|On for this game, whatever {place} says.": "对此游戏开启，无论“{place}”如何设置。",
+  "saves|Off for this game, whatever {place} says.": "对此游戏关闭，无论“{place}”如何设置。"
 }

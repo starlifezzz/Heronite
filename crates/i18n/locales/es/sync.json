@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "Automático nunca sube nada durante un juego. Los juegos instalados, los prefijos de Wine, la configuración de los juegos y las sesiones de las tiendas siempre se quedan en cada PC.",
   "Automatic · {place}": "Automático · {place}",
   "Backup zips": "Zips de las copias",
-  "Backups are off: choose a backup folder in Settings → Backups.": "Las copias están desactivadas: elige una carpeta de copias en Ajustes → Copias.",
   "Bring back from": "Traer de",
   "Bring here": "Traer aquí",
   "Bringing the backup…": "Trayendo la copia…",
@@ -25,8 +24,6 @@
   "Cancelled.": "Cancelado.",
   "Changes since the last sync": "Cambios desde la última sincronización",
   "Checking what is in the cloud…": "Comprobando lo que hay en la nube…",
-  "Choose a backup folder in Settings → Backups first.": "Primero elige una carpeta de copias en Ajustes → Copias.",
-  "Choose a screenshots folder in Settings → Screenshots first.": "Primero elige una carpeta de capturas en Ajustes → Capturas.",
   "Choose what goes, and when": "Elige qué va, y cuándo",
   "Choose where and connect": "Elige dónde y conecta",
   "Choose where to sync first.": "Primero elige dónde sincronizar.",
@@ -149,5 +146,8 @@
   "{n} play times": "{n} tiempos de juego",
   "Backups of your games' saves, only what changed.": "Copias de los guardados de tus juegos, solo lo que cambió.",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "Van solo a la carpeta de copias de guardados: las carpetas de guardado de los juegos no se tocan. Restaura un juego desde su pestaña Guardados cuando quieras.",
-  "Save backups go up after each game.": "Las copias de guardados se suben después de cada juego."
+  "Save backups go up after each game.": "Las copias de guardados se suben después de cada juego.",
+  "Backups are off: choose a backup folder in {place}.": "Las copias están desactivadas: elige una carpeta de copias en {place}.",
+  "Choose a backup folder in {place} first.": "Primero elige una carpeta de copias en {place}.",
+  "Choose a screenshots folder in {place} first.": "Primero elige una carpeta de capturas en {place}."
 }

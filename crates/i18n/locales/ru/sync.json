@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "Автосинхронизация никогда не запускается во время игры. Установленные игры, префиксы Wine, настройки игр и входы в магазины всегда остаются локальными.",
   "Automatic · {place}": "Автоматически · {place}",
   "Backup zips": "Архивы резервных копий",
-  "Backups are off: choose a backup folder in Settings → Backups.": "Резервное копирование отключено: выберите папку в «Настройки → Резервные копии».",
   "Bring back from": "Восстановить из",
   "Bring here": "Загрузить на этот ПК",
   "Bringing the backup…": "Загрузка резервной копии…",
@@ -25,8 +24,6 @@
   "Cancelled.": "Отменено.",
   "Changes since the last sync": "Изменения с момента последней синхронизации",
   "Checking what is in the cloud…": "Проверка содержимого облака…",
-  "Choose a backup folder in Settings → Backups first.": "Сначала выберите папку резервных копий в «Настройки → Резервные копии».",
-  "Choose a screenshots folder in Settings → Screenshots first.": "Сначала выберите папку скриншотов в «Настройки → Скриншоты».",
   "Choose what goes, and when": "Выберите данные и режим синхронизации",
   "Choose where and connect": "Выберите хранилище и подключитесь",
   "Choose where to sync first.": "Сначала выберите место для синхронизации.",
@@ -149,5 +146,8 @@
   "{n} play times": "{n} записей времени",
   "Backups of your games' saves, only what changed.": "Резервные копии сохранений ваших игр, только изменённое.",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "Загружаются только в папку копий сохранений: собственные папки сохранений игр не затрагиваются. Восстановите нужную игру на её вкладке «Сохранения», когда захотите.",
-  "Save backups go up after each game.": "Копии сохранений загружаются после каждой игры."
+  "Save backups go up after each game.": "Копии сохранений загружаются после каждой игры.",
+  "Backups are off: choose a backup folder in {place}.": "Резервное копирование отключено: выберите папку в «{place}».",
+  "Choose a backup folder in {place} first.": "Сначала выберите папку резервных копий в «{place}».",
+  "Choose a screenshots folder in {place} first.": "Сначала выберите папку скриншотов в «{place}»."
 }

@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "Automatyczna synchronizacja nigdy nie wysyła danych podczas gry. Zainstalowane gry, prefiksy Wine, ustawienia gier i sesje logowania do sklepów zawsze pozostają na danym komputerze.",
   "Automatic · {place}": "Automatycznie · {place}",
   "Backup zips": "Archiwa ZIP kopii zapasowych",
-  "Backups are off: choose a backup folder in Settings → Backups.": "Kopie zapasowe są wyłączone: wybierz folder w sekcji Ustawienia → Kopie zapasowe.",
   "Backups of your games' saves, only what changed.": "Kopie zapasowe zapisów Twoich gier, tylko to, co się zmieniło.",
   "Bring back from": "Przywróć z",
   "Bring here": "Pobierz na ten komputer",
@@ -26,8 +25,6 @@
   "Cancelled.": "Anulowano.",
   "Changes since the last sync": "Zmiany od ostatniej synchronizacji",
   "Checking what is in the cloud…": "Sprawdzanie zawartości chmury…",
-  "Choose a backup folder in Settings → Backups first.": "Najpierw wybierz folder kopii zapasowych w sekcji Ustawienia → Kopie zapasowe.",
-  "Choose a screenshots folder in Settings → Screenshots first.": "Najpierw wybierz folder zrzutów ekranu w sekcji Ustawienia → Zrzuty ekranu.",
   "Choose what goes, and when": "Wybierz, co i kiedy synchronizować",
   "Choose where and connect": "Wybierz miejsce i połącz się",
   "Choose where to sync first.": "Najpierw wybierz miejsce synchronizacji.",
@@ -149,5 +146,8 @@
   "{n} play session": "Sesje gry: {n}",
   "{n} play sessions": "Sesje gry: {n}",
   "{n} play time": "Wpisy czasu gry: {n}",
-  "{n} play times": "Wpisy czasu gry: {n}"
+  "{n} play times": "Wpisy czasu gry: {n}",
+  "Backups are off: choose a backup folder in {place}.": "Kopie zapasowe są wyłączone: wybierz folder w sekcji {place}.",
+  "Choose a backup folder in {place} first.": "Najpierw wybierz folder kopii zapasowych w sekcji {place}.",
+  "Choose a screenshots folder in {place} first.": "Najpierw wybierz folder zrzutów ekranu w sekcji {place}."
 }

@@ -11,6 +11,7 @@ mod clients;
 mod console;
 mod context_menu;
 mod copies;
+mod cover_player;
 mod data;
 mod debug;
 mod desktop_pad;
@@ -29,11 +30,13 @@ mod extras;
 mod family_art;
 mod ffmpeg_pill;
 mod focus;
+pub use focus::description_preview;
 mod focus_left;
 mod folder_size;
 pub(crate) mod game_actions;
 mod game_facts;
 mod grid;
+mod grid_bar;
 mod grid_drawer;
 mod grid_policy;
 mod header;
@@ -53,6 +56,7 @@ mod list;
 mod list_heights;
 mod list_row;
 mod list_view;
+mod live_covers;
 mod live_stage;
 mod load;
 mod look;
@@ -62,6 +66,7 @@ mod metadata_review;
 mod metadata_ui;
 mod mods;
 mod nav;
+mod nav_menu;
 mod nav_tabs;
 mod onboarding;
 mod open_links;
@@ -69,6 +74,7 @@ pub(crate) mod organize;
 pub(crate) mod palette;
 mod pumps;
 mod rating;
+mod recomps;
 mod render_focus;
 mod replays;
 mod reshade_menu;
@@ -153,6 +159,8 @@ enum ToastAction {
     UndoCopies(std::sync::Arc<heronite_data::copies::CopiesFile>),
     /// Opens the Extensions window (they are off for this run).
     OpenExtensions,
+    /// Opens the Recomps page, where the new versions are.
+    OpenRecomps,
     /// Runs a command of an extension (`ui.notify`'s `action`), as its palette entry does; `label` is the extension's.
     ExtCommand {
         ext_id: String,
@@ -212,12 +220,12 @@ pub struct CollectionView {
     search: String,
     search_input: Entity<InputState>,
     open_menu: Option<Menu>,
-    nav_flyout: nav::NavFlyout,
+    nav_flyout: nav_menu::NavFlyout,
     /// What of it is pointed at; 0 while it is closed.
     nav_flyout_parts: u8,
     nav_flyout_close: Option<Task<()>>,
     /// The flyout whose row the pointer just reached, open once it rests there.
-    nav_flyout_pending: Option<(nav::NavFlyout, Task<()>)>,
+    nav_flyout_pending: Option<(nav_menu::NavFlyout, Task<()>)>,
     /// Pending hover-intent open of a header menu.
     menu_open: Option<Task<()>>,
     menu_close: Option<Task<()>>,
@@ -275,6 +283,7 @@ pub struct CollectionView {
     stage_preview: stage_preview::StagePreview,
     /// The background playing, when it moves (`live_stage.rs`).
     live: live_stage::LiveStage,
+    live_covers: live_covers::LiveCovers,
     shown_glass: Option<(SharedString, Arc<RenderImage>)>,
     groups: Vec<GroupVm>,
     items: Vec<ListItem>,
@@ -297,8 +306,8 @@ pub struct CollectionView {
     /// The counts of the selection's Metadata menu (`metadata_menu.rs`).
     meta_menu: metadata_menu::MetaMenu,
     metadata_idle_opened: bool,
-    hovered: Option<SharedString>,
-    leaving: Option<SharedString>,
+    hovered: Option<list_view::CardSpot>,
+    leaving: Option<list_view::CardSpot>,
     focus: Option<FocusVm>,
     scrim: stage::Scrim,
     blur_px: f32,
@@ -320,6 +329,7 @@ pub struct CollectionView {
     /// The controller outside console mode (`desktop_pad.rs`).
     desktop_pad: desktop_pad::DesktopPad,
     lang: heronite_i18n::Lang,
+    date_locale: heronite_data::text::DateLocale,
     theme_tabs: HashMap<String, String>,
     theme_logo: Option<theme_layout::LogoChain>,
     /// Cached evaluated/measured `layouts/card.xml` plans for the active theme.
@@ -525,6 +535,7 @@ impl CollectionView {
             stage_before: None,
             stage_preview: Default::default(),
             live: Default::default(),
+            live_covers: Default::default(),
             shown_glass: None,
             groups: Vec::new(),
             items: Vec::new(),
@@ -561,6 +572,7 @@ impl CollectionView {
             console: Default::default(),
             desktop_pad: Default::default(),
             lang: heronite_i18n::current(),
+            date_locale: heronite_data::text::DateLocale::current(),
             theme_tabs: HashMap::new(),
             theme_logo: None,
             theme_card_cache: Default::default(),
@@ -581,6 +593,7 @@ impl CollectionView {
         this.start_idle_jobs(cx);
         this.watch_launcher_imports(cx);
         this.watch_clients(cx);
+        this.watch_recomps(cx);
         this.watch_library_sync(cx);
         this.init_metadata(window, cx);
         this.init_themes(window, cx);
@@ -661,6 +674,7 @@ impl CollectionView {
                                     }
                                     ToastAction::LaunchProblem(_) => heronite_i18n::tr!("Details"),
                                     ToastAction::OpenExtensions => heronite_i18n::tr!("Extensions"),
+                                    ToastAction::OpenRecomps => heronite_i18n::tr!("Open"),
                                     ToastAction::ExtCommand { label, .. } => label.as_str(),
                                 }
                                 .to_owned(),
@@ -718,6 +732,10 @@ impl CollectionView {
                                         this.toast = None;
                                         this.invoke_ext_command(ext_id.clone(), command.clone(), args.clone(), cx);
                                     }
+                                    ToastAction::OpenRecomps => {
+                                        this.toast = None;
+                                        this.navigate(crate::pages::Page::Recomps, window, cx);
+                                    }
                                     ToastAction::OpenExtensions => {
                                         this.toast = None;
                                         this.open_extensions_manager(
@@ -737,10 +755,12 @@ impl CollectionView {
     /// Rebuilds what was precomputed in another language after a switch.
     fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let lang = heronite_i18n::current();
-        if self.lang == lang {
+        let date_locale = heronite_data::text::DateLocale::current();
+        if self.lang == lang && self.date_locale == date_locale {
             return;
         }
         self.lang = lang;
+        self.date_locale = date_locale;
         self.refresh_groups();
         self.pages.language_changed();
         self.search_input.update(cx, |s, cx| s.set_placeholder(heronite_i18n::tr!("Search games"), window, cx));
@@ -825,8 +845,8 @@ impl CollectionView {
     fn render_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _timer = RenderTimer(Instant::now());
         // Before any colour is read: console mode, Statistics and the
-        // screenshots (gallery and viewer) stay dark.
-        let media = self.shots.gallery || self.shots.view.is_some();
+        // screenshots' viewer stay dark.
+        let media = self.shots.view.is_some();
         theme::set_dark_only(crate::console::active() || self.page == crate::pages::Page::Statistics || media);
         if !self.first_frame_logged {
             self.first_frame_logged = true;
@@ -851,6 +871,7 @@ impl CollectionView {
         self.sync_shots(window, cx);
         self.sync_store_media(window, cx);
         self.sync_live_stage(window, cx);
+        self.sync_live_covers(window, cx);
         self.drive_palette(window, cx);
         crate::ui::glass::set_backdrop(self.glass_image(window));
         self.sync_nav_meta(cx);
@@ -887,6 +908,7 @@ impl CollectionView {
 
         if !on_page {
             self.sync_row_heights(list_w, window);
+            self.open_at_selected(window);
         }
         let stage_el = match self.stage_image(window, cx) {
             Some(art) => stage::stage(Some(art), self.scrim, crate::theme::appearance().collection_opacity / 100.),

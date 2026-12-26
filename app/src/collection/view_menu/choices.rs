@@ -48,7 +48,7 @@ pub(in crate::collection) enum Kind {
 
 impl Kind {
     /// In the order the results list them.
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Only,
         Kind::Status,
         Kind::Category,
@@ -63,6 +63,7 @@ impl Kind {
         Kind::Facet(FacetKind::GameMode),
         Kind::Facet(FacetKind::Tag),
         Kind::Facet(FacetKind::Platform),
+        Kind::Facet(FacetKind::Custom),
         Kind::System,
         Kind::Emulator,
         Kind::Ext,
@@ -111,6 +112,7 @@ impl Kind {
             Kind::Facet(FacetKind::Feature) => Icon::Tune,
             Kind::Facet(FacetKind::GameMode) => Icon::AccountCircle,
             Kind::Facet(FacetKind::Tag) => Icon::Bookmark,
+            Kind::Facet(FacetKind::Custom) => Icon::ListAlt,
             Kind::System => Icon::Tv,
             Kind::Emulator => Icon::Memory,
             Kind::Ext => Icon::Extension,

@@ -7,6 +7,7 @@ use heronite_data::DataPaths;
 
 use super::SaveBackupsView;
 use crate::dialogs::DialogEvent;
+use crate::icons::Icon;
 use crate::services::saves::OrphanSave;
 use crate::ui::dialog::{dialog, DialogProps};
 
@@ -34,14 +35,9 @@ impl Render for OrphanSaveDialog {
         }
         let entity = cx.entity().downgrade();
         let body = div().child(self.inner.clone()).into_any_element();
-        dialog(
-            DialogProps { id: "orphan-save".into(), title: self.title.clone().into(), width: 620., height: None },
-            body,
-            None,
-            move |_, cx| {
-                entity.update(cx, |_, cx| cx.emit(DialogEvent::Close)).ok();
-            },
-        )
+        dialog(DialogProps::new("orphan-save", Icon::Save, self.title.clone(), 620.), body, None, move |_, cx| {
+            entity.update(cx, |_, cx| cx.emit(DialogEvent::Close)).ok();
+        })
         .into_any_element()
     }
 }

@@ -14,7 +14,6 @@
   "Automatic never sends during a game. Installed games, Wine prefixes, game settings and store sign-ins always stay on each PC.": "自动模式从不在游戏进行中发送。已安装的游戏、Wine 前缀、游戏设置和商店登录信息始终保留在各 PC 上。",
   "Automatic · {place}": "自动 · {place}",
   "Backup zips": "备份 zip",
-  "Backups are off: choose a backup folder in Settings → Backups.": "备份已关闭：请在“设置 → 备份”中选择备份文件夹。",
   "Bring back from": "从以下位置取回",
   "Bring here": "取回到此处",
   "Bringing the backup…": "正在取回备份…",
@@ -25,8 +24,6 @@
   "Cancelled.": "已取消。",
   "Changes since the last sync": "自上次同步以来的更改",
   "Checking what is in the cloud…": "正在检查云备份内容…",
-  "Choose a backup folder in Settings → Backups first.": "请先在“设置 → 备份”中选择备份文件夹。",
-  "Choose a screenshots folder in Settings → Screenshots first.": "请先在“设置 → 截图”中选择截图文件夹。",
   "Choose what goes, and when": "选择发送什么，以及何时发送",
   "Choose where and connect": "选择位置并连接",
   "Choose where to sync first.": "请先选择同步位置。",
@@ -149,5 +146,8 @@
   "{n} play times": "{n} 段游玩时长",
   "Backups of your games' saves, only what changed.": "游戏存档的备份，仅包含变化部分。",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "仅存入存档备份文件夹：游戏自身的存档文件夹不会被改动。想取回时，可从游戏的“存档”标签页还原。",
-  "Save backups go up after each game.": "存档备份会在每次游戏后上传。"
+  "Save backups go up after each game.": "存档备份会在每次游戏后上传。",
+  "Backups are off: choose a backup folder in {place}.": "备份已关闭：请在“{place}”中选择备份文件夹。",
+  "Choose a backup folder in {place} first.": "请先在“{place}”中选择备份文件夹。",
+  "Choose a screenshots folder in {place} first.": "请先在“{place}”中选择截图文件夹。"
 }

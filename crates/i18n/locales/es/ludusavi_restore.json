@@ -11,10 +11,6 @@
   "Files to restore": "Archivos a restaurar",
   "Game folder: {file}": "Carpeta del juego: {file}",
   "Game saves": "Partidas guardadas",
-  "On, as in Settings → Saves.": "Activada, como en Ajustes → Partidas guardadas.",
-  "Off, as in Settings → Saves.": "Desactivada, como en Ajustes → Partidas guardadas.",
-  "On for this game, whatever Settings → Saves says.": "Activada para este juego, diga lo que diga Ajustes → Partidas guardadas.",
-  "Off for this game, whatever Settings → Saves says.": "Desactivada para este juego, diga lo que diga Ajustes → Partidas guardadas.",
   "Last restore: {when}. A copy of what it replaced is kept.": "Última restauración: {when}. Se guardó una copia de lo que reemplazó.",
   "Lock": "Bloquear",
   "Locked backups are never removed": "Las copias bloqueadas nunca se eliminan",
@@ -81,5 +77,9 @@
   "Learned save locations": "Ubicaciones de guardado aprendidas",
   "No learned save locations yet. A game's save folders are learned when files change there while it runs.": "Aún no hay ubicaciones de guardado aprendidas. Las carpetas de guardado de un juego se aprenden cuando cambian archivos allí mientras se ejecuta.",
   "No new save locations found in Ludusavi's manifest.": "No se encontraron nuevas ubicaciones de guardado en el manifiesto de Ludusavi.",
-  "verified": "verificado"
+  "verified": "verificado",
+  "saves|On, as in {place}.": "Activada, como en {place}.",
+  "saves|Off, as in {place}.": "Desactivada, como en {place}.",
+  "saves|On for this game, whatever {place} says.": "Activada para este juego, diga lo que diga {place}.",
+  "saves|Off for this game, whatever {place} says.": "Desactivada para este juego, diga lo que diga {place}."
 }

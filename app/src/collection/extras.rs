@@ -286,7 +286,8 @@ impl CollectionView {
     pub(super) fn open_save_backups(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         use crate::dialogs::game_settings::{GameSettingsDialog, Tab};
         let (Some(ctx), Some(game)) = (self.dialog_ctx(), self.lib.as_ref().and_then(|l| l.get(key)).cloned()) else { return };
-        let view = cx.new(|cx| GameSettingsDialog::new(ctx, game, Tab::Saves, window, cx));
+        let view =
+            cx.new(|cx| GameSettingsDialog::new(ctx, game, Tab::Category(crate::dialogs::settings_panel::Section::Saves), window, cx));
         self.open_dialog(view, cx);
     }
 
