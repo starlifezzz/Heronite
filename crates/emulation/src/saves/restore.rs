@@ -50,11 +50,10 @@ pub fn apply_restore(plan: &RestorePlan, undo_root: &Path, app_name: &str) -> Re
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     #[test]
     fn steam_running_detection_checks_app_id_arguments() {
         let dir = tempfile::tempdir().unwrap();
