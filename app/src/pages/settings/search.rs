@@ -455,7 +455,6 @@ const INDEX: &[(Section, &[&str])] = &[
             "Restore from the cloud",
             "What is in the cloud",
             "Game saves",
-            "Game saves (Ludusavi)",
             "Screenshots",
             "Include replays (videos)",
             "Your PCs",

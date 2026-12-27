@@ -15,8 +15,8 @@ use heronite_emulation::ludusavi::{
 };
 use heronite_emulation::saves::{
     backup_after_play as native_backup_after_play, capture_snapshot, finish_session_after, notification as native_notification,
-    periodic_backup as native_periodic_backup, roots as save_roots, AfterPlay as NativeAfterPlay,
-    PeriodicBackups as NativePeriodicBackups, SavesBackupResult, SavesEnv, SavesGame, SessionWatcher, Snapshot, AFTER_SESSION_GRACE,
+    periodic_backup as native_periodic_backup, roots as save_roots, AfterPlay as NativeAfterPlay, PeriodicBackups as NativePeriodicBackups,
+    SavesBackupResult, SavesEnv, SavesGame, SessionWatcher, Snapshot, AFTER_SESSION_GRACE,
 };
 use heronite_emulation::{remember_save_state_key, HostEnv};
 use heronite_i18n::tr;
@@ -427,8 +427,7 @@ impl Session {
                             let runner = SystemRunner::default();
                             let env = LudusaviEnv { paths: &paths, runner: &runner, probe: &SystemProbe };
                             let tick = ludusavi_periodic_backup(&env, &game, current);
-                            let only_failures =
-                                data_settings::load(&paths).map(|s| s.ludusavi.notify_only_on_failure).unwrap_or(false);
+                            let only_failures = data_settings::load(&paths).map(|s| s.ludusavi.notify_only_on_failure).unwrap_or(false);
                             if let Some(n) = tick
                                 .result
                                 .as_ref()
@@ -459,13 +458,9 @@ impl Session {
                             let probe = SystemProbe;
                             let env = SavesEnv::new(&paths, &probe);
                             let tick = native_periodic_backup(&env, &game, current);
-                            let only_failures =
-                                data_settings::load(&paths).map(|s| s.saves.notify_only_on_failure).unwrap_or(false);
-                            if let Some(n) = tick
-                                .result
-                                .as_ref()
-                                .and_then(|r| periodic_notice(r, &game.title))
-                                .filter(|n| !only_failures || n.error)
+                            let only_failures = data_settings::load(&paths).map(|s| s.saves.notify_only_on_failure).unwrap_or(false);
+                            if let Some(n) =
+                                tick.result.as_ref().and_then(|r| periodic_notice(r, &game.title)).filter(|n| !only_failures || n.error)
                             {
                                 // Fails only once the Session is gone: nobody to tell.
                                 let _ = tx.unbounded_send(n);

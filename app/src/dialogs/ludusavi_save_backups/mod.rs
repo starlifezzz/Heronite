@@ -173,11 +173,6 @@ fn windows_save_kind(game: &Game, platform: &str) -> Option<RunKind> {
     (!other_system).then_some(RunKind::Native)
 }
 
-/// Whether a game gets the tab (installed or not).
-pub fn has_tab(game: &Game) -> bool {
-    heronite_platform::supported(heronite_platform::Feature::SaveBackups) && save_kind(game).is_some()
-}
-
 impl SaveBackupsView {
     pub fn new(paths: DataPaths, game: &Game) -> Self {
         let run_kind = save_kind(game).unwrap_or(RunKind::None);

@@ -168,10 +168,11 @@ impl OnboardingDialog {
                     set_ludusavi_settings(paths, &LudusaviSettingsPatch { enabled: Some(on), ..Default::default() })
                         .map(|_| self.facts.saves = on)
                 }
-                heronite_data::settings::SavesEngine::Native => {
-                    set_saves_settings(paths, &SavesSettingsPatch { mode: Some(if on { "auto" } else { "off" }.into()), ..Default::default() })
-                        .map(|_| self.facts.saves = on)
-                }
+                heronite_data::settings::SavesEngine::Native => set_saves_settings(
+                    paths,
+                    &SavesSettingsPatch { mode: Some(if on { "auto" } else { "off" }.into()), ..Default::default() },
+                )
+                .map(|_| self.facts.saves = on),
             },
             Step::Tray => {
                 let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();

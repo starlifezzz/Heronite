@@ -983,11 +983,7 @@ mod tests {
         .unwrap();
         set_saves_settings(
             &paths,
-            &SavesSettingsPatch {
-                mode: Some("manual".into()),
-                backup_path: Some(" /native ".into()),
-                ..Default::default()
-            },
+            &SavesSettingsPatch { mode: Some("manual".into()), backup_path: Some(" /native ".into()), ..Default::default() },
         )
         .unwrap();
         let eff = settings::save_saves_engine(&paths, settings::SavesEngine::Native).unwrap();

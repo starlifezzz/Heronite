@@ -5,9 +5,7 @@ use heronite_data::models::SavesMode;
 use heronite_data::settings::{EffectiveSettings, SavesEngine};
 use heronite_emulation::ludusavi::{detect_ludusavi, LudusaviDetected, SystemRunner};
 use heronite_emulation::saves::roots;
-use heronite_emulation::settings_ext::{
-    set_ludusavi_settings, set_saves_settings, LudusaviSettingsPatch, SavesSettingsPatch,
-};
+use heronite_emulation::settings_ext::{set_ludusavi_settings, set_saves_settings, LudusaviSettingsPatch, SavesSettingsPatch};
 use heronite_i18n::{n_, tr};
 use heronite_launch::SystemProbe;
 
@@ -116,10 +114,7 @@ impl State {
     /// Section shown: looks for Ludusavi once (it runs `ludusavi --version`,
     /// so never at page creation).
     pub fn shown(page: &mut SettingsPage, window: &mut Window, cx: &mut Context<SettingsPage>) {
-        if page.settings.saves_engine == SavesEngine::Ludusavi
-            && page.saves.detected.is_none()
-            && !page.saves.detecting
-        {
+        if page.settings.saves_engine == SavesEngine::Ludusavi && page.saves.detected.is_none() && !page.saves.detecting {
             detect(page, window, cx);
         }
     }
@@ -200,9 +195,12 @@ pub fn render(d: &mut SettingsPage, window: &mut Window, cx: &mut Context<Settin
         .flex()
         .flex_col()
         .child(caption(tr!("Save backup engine")))
-        .child(div().px(px(6.)).pb(px(8.)).child(meta_text(tr!(
-            "Ludusavi uses the Ludusavi program. Heronite native is the built-in experimental engine."
-        ))))
+        .child(
+            div()
+                .px(px(6.))
+                .pb(px(8.))
+                .child(meta_text(tr!("Ludusavi uses the Ludusavi program. Heronite native is the built-in experimental engine."))),
+        )
         .child(card_box().py(px(12.)).gap(px(8.)).child(engine_picker(d, cx)));
     let body = match d.settings.saves_engine {
         SavesEngine::Ludusavi => render_ludusavi(d, window, cx),
@@ -570,12 +568,7 @@ pub(super) fn console_rows(d: &SettingsPage, cx: &App) -> Vec<crate::console::li
     use crate::console::list::Row;
     let mut rows = vec![
         Row::header(tr!("Save backup engine")),
-        Row::choice(
-            "saves-engine",
-            tr!("Save backup engine"),
-            engine_choices(),
-            engine_index(d.settings.saves_engine),
-        ),
+        Row::choice("saves-engine", tr!("Save backup engine"), engine_choices(), engine_index(d.settings.saves_engine)),
     ];
     rows.extend(match d.settings.saves_engine {
         SavesEngine::Ludusavi => console_rows_ludusavi(d, cx),
