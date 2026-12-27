@@ -172,7 +172,6 @@
   "Transparent": "透明",
   "Check for updates": "アップデートを確認",
   "Checking for updates…": "アップデートを確認中…",
-  "Ludusavi was not found": "Ludusavi が見つかりません",
   "Version": "バージョン",
   "unknown": "不明",
   "No Wine version was found, download one from the Wine Manager": "Wine のバージョンが見つかりません。Wine Manager からダウンロードしてください",
@@ -240,5 +239,6 @@
   "Language and region": "言語と地域",
   "System default ({example})": "システム既定（{example}）",
   "Time format": "時刻形式",
-  "Update with your distro's package manager": "ディストリビューションのパッケージマネージャーで更新"
+  "Update with your distro's package manager": "ディストリビューションのパッケージマネージャーで更新",
+  "Ludusavi was not found": "Ludusavi が見つかりません"
 }

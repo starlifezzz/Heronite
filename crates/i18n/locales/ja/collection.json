@@ -187,7 +187,6 @@
   "Desktop and menu shortcuts": "デスクトップとメニューのショートカット",
   "In Steam": "Steam 内",
   "As a non-Steam game in your Steam library": "Steam ライブラリに非 Steam ゲームとして",
-  "Back up saves (Ludusavi)": "セーブデータのバックアップ(Ludusavi)",
   "Hidden games stay out of the library": "非表示のゲームはライブラリに表示されません",
   "Remove from Collection…": "コレクションから削除…",
   "Manage": "管理",
@@ -646,5 +645,8 @@
   "{n} of {total} installed": "{total} 件中 {n} 件インストール済み",
   "{n} owned": "所有：{n} 件",
   "{shown} of {total} shown": "{total} 件中 {shown} 件を表示",
-  "{tab}: back to the defaults": "{tab} をデフォルトに戻しました"
+  "{tab}: back to the defaults": "{tab} をデフォルトに戻しました",
+  "Back up saves": "セーブデータをバックアップ",
+  "Saved only": "セーブデータありのみ",
+  "Unlinked saves": "未リンクのセーブデータ"
 }

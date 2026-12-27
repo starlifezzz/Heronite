@@ -17,6 +17,7 @@ pub mod outside_games;
 pub mod proton_setup;
 pub mod recomps;
 pub mod replay;
+pub mod saves;
 pub mod script_install;
 pub mod session;
 pub mod software;

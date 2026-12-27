@@ -36,6 +36,8 @@ pub(super) struct CardVm {
     pub copies: usize,
     /// Shared by the Steam Family: the owner's name (empty when unknown).
     pub family: Option<SharedString>,
+    /// An orphan save card (no library game owns it), drawn dimmed.
+    pub saved_only: bool,
 }
 
 #[derive(Clone)]
@@ -382,6 +384,7 @@ mod tests {
                 cover_key: "".into(),
                 copies: 0,
                 family: None,
+                saved_only: false,
             })
         };
         GroupVm {

@@ -22,11 +22,7 @@ pub(super) fn size_bytes(el: &DmElement) -> Option<f64> {
 pub(super) fn current_eta(el: &DmElement, progress: Option<&Progress>, speed: f64) -> Option<u64> {
     progress.and_then(|p| eta_secs(&p.eta)).filter(|s| *s > 0).or_else(|| {
         let left = left_bytes(el, progress)?;
-        if speed > 0. {
-            Some((left / (speed * 1024. * 1024.)) as u64)
-        } else {
-            None
-        }
+        (speed > 0.).then_some((left / (speed * 1024. * 1024.)) as u64)
     })
 }
 

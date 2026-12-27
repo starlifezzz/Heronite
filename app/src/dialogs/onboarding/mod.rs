@@ -12,7 +12,7 @@ use gpui_kit::*;
 use heronite_data::appearance::{Appearance, StartView};
 use heronite_data::{art as game_art, ArtContext};
 use heronite_emulation::ludusavi::{detect_ludusavi, SystemRunner};
-use heronite_emulation::settings_ext::{set_ludusavi_settings, LudusaviSettingsPatch};
+use heronite_emulation::settings_ext::{set_ludusavi_settings, set_saves_settings, LudusaviSettingsPatch, SavesSettingsPatch};
 use heronite_i18n::tr;
 use heronite_images::ImageRef;
 use heronite_launch::SystemProbe;
@@ -75,9 +75,11 @@ impl OnboardingDialog {
         let launchers = crate::services::launcher_imports(cx);
         cx.observe(&launchers, |_, _, cx| cx.notify()).detach();
         let games = pick_games(&ctx);
-        // Whether Ludusavi is installed decides if backups can be turned on.
+        // Whether Ludusavi is installed decides if backups can be turned on
+        // while Ludusavi is the chosen engine.
         let preferred = ctx.lib.settings.ludusavi.binary_path.clone();
-        let saves = heronite_platform::supported(heronite_platform::Feature::SaveBackups);
+        let saves = heronite_platform::supported(heronite_platform::Feature::SaveBackups)
+            && ctx.lib.settings.saves_engine == heronite_data::settings::SavesEngine::Ludusavi;
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
@@ -161,8 +163,17 @@ impl OnboardingDialog {
                 heronite_data::settings::save_screenshots(paths, &s.folder, s.cache_limit_mb.get(), on, &s.capture_accelerator)
                     .map(|_| self.facts.screenshots = on)
             }
-            Step::Saves => set_ludusavi_settings(paths, &LudusaviSettingsPatch { enabled: Some(on), ..Default::default() })
+            Step::Saves => match self.ctx.lib.settings.saves_engine {
+                heronite_data::settings::SavesEngine::Ludusavi => {
+                    set_ludusavi_settings(paths, &LudusaviSettingsPatch { enabled: Some(on), ..Default::default() })
+                        .map(|_| self.facts.saves = on)
+                }
+                heronite_data::settings::SavesEngine::Native => set_saves_settings(
+                    paths,
+                    &SavesSettingsPatch { mode: Some(if on { "auto" } else { "off" }.into()), ..Default::default() },
+                )
                 .map(|_| self.facts.saves = on),
+            },
             Step::Tray => {
                 let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
                 heronite_data::game_config::set_global_setting(paths, &home, "exitToTray", Value::Bool(on)).map(|_| self.facts.tray = on)

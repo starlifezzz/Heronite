@@ -14,6 +14,7 @@ pub mod manager;
 pub mod names;
 pub mod pathutil;
 pub mod save_states;
+pub mod saves;
 pub mod scan;
 pub mod settings_ext;
 pub mod setup;

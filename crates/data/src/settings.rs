@@ -4,8 +4,8 @@ use anyhow::Result;
 
 use crate::json_store;
 use crate::models::{
-    BackgroundSettings, BackupSettings, CollectionSettingsFile, LudusaviSettings, MetadataSettings, ScreenshotsSettings, SourcePrefs,
-    StoreConfigFile,
+    BackgroundSettings, BackupSettings, CollectionSettingsFile, LearnedSavePath, LudusaviSettings, MetadataSettings, SavesGamePaths,
+    SavesMode, SavesPath, SavesSettings, ScreenshotsSettings, SourcePrefs, StoreConfigFile,
 };
 use crate::num::{js_round, JsNum};
 use crate::paths::DataPaths;
@@ -155,6 +155,8 @@ pub struct EffectiveSettings {
     pub cover_aspect: CoverAspect,
     pub backup: BackupSettings,
     pub ludusavi: LudusaviSettings,
+    pub saves: SavesSettings,
+    pub saves_engine: SavesEngine,
     /// MB, 0 = no cap ([`DEFAULT_IMAGE_CACHE_LIMIT_MB`] when unset).
     pub image_cache_limit_mb: u32,
     pub video_cache_limit_mb: u32,
@@ -180,6 +182,8 @@ impl EffectiveSettings {
             _ => "weekly".to_owned(),
         };
         let ludusavi = file.ludusavi.clone().unwrap_or_else(fallback_ludusavi);
+        let saves = normalize_saves(file.saves.as_ref(), file.ludusavi.as_ref());
+        let saves_engine = file.saves_engine.as_deref().map(SavesEngine::parse).unwrap_or_default();
         let screenshots = file.screenshots.clone().unwrap_or_default();
         let metadata = normalize_metadata(file.metadata.as_ref());
         Self {
@@ -227,6 +231,8 @@ impl EffectiveSettings {
                 last_error: ludusavi.last_error,
                 extra: Default::default(),
             },
+            saves,
+            saves_engine,
             image_cache_limit_mb: file.image_cache_limit_mb.unwrap_or(DEFAULT_IMAGE_CACHE_LIMIT_MB),
             video_cache_limit_mb: file.video_cache_limit_mb.map_or(DEFAULT_VIDEO_CACHE_LIMIT_MB, |mb| mb.min(MAX_VIDEO_CACHE_LIMIT_MB)),
             video_autoplay: file.video_autoplay == Some(true),
@@ -277,6 +283,35 @@ pub const DEFAULT_VIDEO_CACHE_LIMIT_MB: u32 = 50;
 /// A hand-edited size is clamped to this.
 pub const MAX_VIDEO_CACHE_LIMIT_MB: u32 = 1024;
 
+/// Which save backup engine runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SavesEngine {
+    /// Ludusavi handles saves (the default).
+    #[default]
+    Ludusavi,
+    /// Heronite's built-in save backup engine (experimental).
+    Native,
+}
+
+impl SavesEngine {
+    pub const ALL: [SavesEngine; 2] = [Self::Ludusavi, Self::Native];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ludusavi => "ludusavi",
+            Self::Native => "native",
+        }
+    }
+
+    /// Anything but `"native"` is Ludusavi.
+    pub fn parse(s: &str) -> Self {
+        match s.trim() {
+            "native" => Self::Native,
+            _ => Self::Ludusavi,
+        }
+    }
+}
+
 /// Shortest and longest time between save backups while a game runs, in
 /// minutes: a hand-edited value is clamped into this range.
 pub const LUDUSAVI_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 5..=24 * 60;
@@ -284,6 +319,15 @@ pub const LUDUSAVI_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 5..=24 * 60;
 /// `ludusavi.intervalMinutes`: 0 or unset = off.
 pub fn as_ludusavi_interval(minutes: Option<u32>) -> Option<u32> {
     minutes.filter(|m| *m > 0).map(|m| m.clamp(*LUDUSAVI_INTERVAL_RANGE.start(), *LUDUSAVI_INTERVAL_RANGE.end()))
+}
+
+/// Shortest and longest time between save backups while a game runs, in
+/// minutes: a hand-edited value is clamped into this range.
+pub const SAVES_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 5..=24 * 60;
+
+/// `saves.intervalMinutes`: 0 or unset = off.
+pub fn as_saves_interval(minutes: Option<u32>) -> Option<u32> {
+    minutes.filter(|m| *m > 0).map(|m| m.clamp(*SAVES_INTERVAL_RANGE.start(), *SAVES_INTERVAL_RANGE.end()))
 }
 
 fn fallback_backup() -> BackupSettings {
@@ -299,6 +343,120 @@ fn fallback_ludusavi() -> LudusaviSettings {
         format: "zip".into(),
         compression: "deflate".into(),
         ..Default::default()
+    }
+}
+
+fn clean_paths(values: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in values.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        if !out.iter().any(|q| q == p) {
+            out.push(p.to_owned());
+        }
+    }
+    out
+}
+
+/// Normalizes `saves`; when the file has none yet, an old `ludusavi` section
+/// is carried over (`enabled=true` -> `auto`, `false` -> `manual`, neither -> `auto`).
+pub fn normalize_saves(raw: Option<&SavesSettings>, legacy: Option<&LudusaviSettings>) -> SavesSettings {
+    let Some(raw) = raw else {
+        return match legacy {
+            Some(l) => SavesSettings {
+                mode: if l.enabled { "auto" } else { "manual" }.into(),
+                backup_path: l.backup_path.trim().to_owned(),
+                auto_backup_off: clean_ids(&l.auto_backup_off),
+                auto_backup_on: clean_ids(&l.auto_backup_on),
+                notify_only_on_failure: l.notify_only_on_failure,
+                interval_minutes: as_saves_interval(l.interval_minutes),
+                restore_paths: clean_paths(&l.restore_paths),
+                realtime_learning: true,
+                game_paths: IndexMap::new(),
+                learned: IndexMap::new(),
+                last_backup_at: l.last_backup_at.clone(),
+                last_backup_game: l.last_backup_game.clone(),
+                last_backup_path: l.last_backup_path.clone(),
+                last_error: l.last_error.clone(),
+                extra: Default::default(),
+            },
+            None => SavesSettings::default(),
+        };
+    };
+    let mut game_paths: IndexMap<String, SavesGamePaths> = IndexMap::new();
+    for (key, value) in &raw.game_paths {
+        if key.trim().is_empty() {
+            continue;
+        }
+        let paths: Vec<SavesPath> = value
+            .paths
+            .iter()
+            .filter_map(|p| {
+                let root = p.root.trim().to_ascii_lowercase();
+                if !matches!(root.as_str(), "prefix" | "install" | "userdata" | "home" | "absolute") {
+                    return None;
+                }
+                let path = p.path.trim().to_owned();
+                if root == "absolute" && path.is_empty() {
+                    return None;
+                }
+                Some(SavesPath { root, path, extra: p.extra.clone() })
+            })
+            .collect();
+        if !paths.is_empty() {
+            game_paths.insert(key.clone(), SavesGamePaths { paths, extra: value.extra.clone() });
+        }
+    }
+    let mut learned: IndexMap<String, Vec<LearnedSavePath>> = IndexMap::new();
+    for (key, list) in &raw.learned {
+        if key.trim().is_empty() {
+            continue;
+        }
+        let mut kept: Vec<LearnedSavePath> = Vec::new();
+        for p in list {
+            let root = p.root.trim().to_ascii_lowercase();
+            if !matches!(root.as_str(), "prefix" | "install" | "userdata" | "home" | "absolute") {
+                continue;
+            }
+            let path = p.path.trim().to_owned();
+            if path.is_empty() {
+                continue;
+            }
+            if let Some(existing) = kept.iter_mut().find(|q| q.root == root && q.path == path) {
+                existing.sessions = existing.sessions.max(p.sessions);
+                existing.verified |= p.verified;
+                if p.last_seen.as_deref().is_some_and(|t| existing.last_seen.as_deref().is_none_or(|e| t > e)) {
+                    existing.last_seen = p.last_seen.clone();
+                }
+                continue;
+            }
+            kept.push(LearnedSavePath {
+                root,
+                path,
+                sessions: p.sessions,
+                last_seen: p.last_seen.clone(),
+                verified: p.verified,
+                extra: p.extra.clone(),
+            });
+        }
+        if !kept.is_empty() {
+            learned.insert(key.clone(), kept);
+        }
+    }
+    SavesSettings {
+        mode: SavesMode::parse(&raw.mode).as_str().to_owned(),
+        backup_path: raw.backup_path.trim().to_owned(),
+        auto_backup_off: clean_ids(&raw.auto_backup_off),
+        auto_backup_on: clean_ids(&raw.auto_backup_on),
+        notify_only_on_failure: raw.notify_only_on_failure,
+        interval_minutes: as_saves_interval(raw.interval_minutes),
+        restore_paths: clean_paths(&raw.restore_paths),
+        realtime_learning: raw.realtime_learning,
+        game_paths,
+        learned,
+        last_backup_at: raw.last_backup_at.clone(),
+        last_backup_game: raw.last_backup_game.clone(),
+        last_backup_path: raw.last_backup_path.clone(),
+        last_error: raw.last_error.clone(),
+        extra: raw.extra.clone(),
     }
 }
 
@@ -463,6 +621,15 @@ pub fn save_ui(
             };
             file.background = Some(normalize_background(Some(&merged)));
         }
+        Ok(())
+    })?;
+    load(paths)
+}
+
+/// Stores which backup engine the app runs.
+pub fn save_saves_engine(paths: &DataPaths, engine: SavesEngine) -> Result<EffectiveSettings> {
+    json_store::update::<CollectionSettingsFile, _>(&paths.collection_settings(), |file| {
+        file.saves_engine = Some(engine.as_str().to_owned());
         Ok(())
     })?;
     load(paths)

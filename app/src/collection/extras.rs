@@ -4,9 +4,10 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::details_url::details_url;
+use heronite_data::settings::SavesEngine;
 use heronite_data::CollectionGame;
 use heronite_emulation::ludusavi::{LudusaviGame, SystemRunner};
-use heronite_emulation::settings_ext::set_auto_backup;
+use heronite_emulation::settings_ext::{set_auto_backup as set_ludusavi_auto_backup, set_saves_auto_backup};
 use heronite_images::{ImageRef, Variant};
 
 use super::game_actions::{GameAction, GameActionItem};
@@ -85,7 +86,7 @@ impl CollectionView {
 
         // A game removed from the Collection leaves the focus panel.
         if let (Some(lib), Some(key)) = (self.lib.clone(), self.selected.clone()) {
-            if lib.get(&key).is_none() {
+            if lib.get(&key).is_none() && self.saves.orphan(&key).is_none() {
                 self.selected = None;
                 self.focus = None;
                 crate::services::extensions::selection_cleared();
@@ -133,7 +134,7 @@ impl CollectionView {
         cx.notify();
     }
 
-    /// `HERONITE_DEBUG_DIALOG=playtime|remove|ludusavi|steam-missing` for the
+    /// `HERONITE_DEBUG_DIALOG=playtime|remove|saves|steam-missing` for the
     /// selected game (`HERONITE_DEBUG_SELECT`).
     pub(super) fn open_extras_debug(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
         if which == "steam-missing" {
@@ -163,7 +164,7 @@ impl CollectionView {
         match which {
             "playtime" => self.open_playtime_settings(&key, window, cx),
             "remove" => self.open_remove_game(&key, cx),
-            _ => self.open_ludusavi_backup(&key, cx),
+            _ => self.open_save_backups(&key, window, cx),
         }
     }
 
@@ -217,14 +218,14 @@ impl CollectionView {
             );
         }
         if heronite_platform::supported(heronite_platform::Feature::SaveBackups) {
-            v.push(item(A::Ludusavi, "ludusavi", tr!("Backup save"), Icon::Save, "saves backup ludusavi salvamentos jogos salvos"));
+            v.push(item(A::BackupSave, "save-backup", tr!("Backup save"), Icon::Save, "saves backup salvamentos jogos salvos"));
             let auto = self.auto_backup(game);
             v.push(item(
                 A::AutoBackup { on: !auto },
                 "auto-backup",
                 if auto { tr!("Turn off automatic save backup") } else { tr!("Turn on automatic save backup") },
                 Icon::CloudSync,
-                "saves backup ludusavi after play automatic salvamentos jogos salvos automatico depois de jogar",
+                "saves backup after play automatic salvamentos jogos salvos automatico depois de jogar",
             ));
         }
         if game.steam_launch_id.is_some() && game.installed && !tracking {
@@ -304,39 +305,115 @@ impl CollectionView {
         self.open_dialog(view, cx);
     }
 
-    pub(super) fn open_ludusavi_backup(&mut self, key: &str, cx: &mut Context<Self>) {
+    /// Backs up or restores the game's saves: Ludusavi's dialog or the game
+    /// settings' Saves tab, whichever engine is selected.
+    pub(super) fn open_save_backups(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.lib.as_ref().map(|l| l.settings.saves_engine).unwrap_or_default();
+        if engine == SavesEngine::Ludusavi {
+            let (Some(ctx), Some(game)) = (self.dialog_ctx(), self.lib.as_ref().and_then(|l| l.get(key)).cloned()) else { return };
+            let target = LudusaviGame {
+                app_name: game.app_name.clone(),
+                title: game.title.clone(),
+                runner: game.runner.clone(),
+                // `steamAppIdFromMeta`: only Steam-launched games.
+                steam_app_id: game.steam_launch_id.clone(),
+                store_game_id: game.meta.as_ref().and_then(|m| m.store_game_id.clone()),
+                emulator_id: LudusaviGame::emulator_of(game.meta.as_deref()),
+                rom_path: LudusaviGame::rom_path_of(game.meta.as_deref()),
+            };
+            let view = cx.new(|cx| LudusaviBackupDialog::new(ctx, target, Arc::new(SystemRunner::default()), cx));
+            self.open_dialog(view, cx);
+            return;
+        }
+        use crate::dialogs::game_settings::{GameSettingsDialog, Tab};
         let (Some(ctx), Some(game)) = (self.dialog_ctx(), self.lib.as_ref().and_then(|l| l.get(key)).cloned()) else { return };
-        let target = LudusaviGame {
-            app_name: game.app_name.clone(),
-            title: game.title.clone(),
-            runner: game.runner.clone(),
-            // `steamAppIdFromMeta`: only Steam-launched games.
-            steam_app_id: game.steam_launch_id.clone(),
-            store_game_id: game.meta.as_ref().and_then(|m| m.store_game_id.clone()),
-            emulator_id: LudusaviGame::emulator_of(game.meta.as_deref()),
-            rom_path: LudusaviGame::rom_path_of(game.meta.as_deref()),
-        };
-        let view = cx.new(|cx| LudusaviBackupDialog::new(ctx, target, Arc::new(SystemRunner::default()), cx));
+        let view =
+            cx.new(|cx| GameSettingsDialog::new(ctx, game, Tab::Category(crate::dialogs::settings_panel::Section::Saves), window, cx));
         self.open_dialog(view, cx);
+    }
+
+    /// The backups of a save no library game owns.
+    pub(super) fn open_orphan_save(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(orphan) = self.saves.orphan(key).cloned() else { return };
+        let Some(ctx) = self.dialog_ctx() else { return };
+        let view = cx.new(|cx| crate::dialogs::save_backups::OrphanSaveDialog::new(ctx.data_paths.clone(), &orphan, cx));
+        self.open_dialog(view, cx);
+    }
+
+    /// Reads the backups of the library's games and the orphan backups off
+    /// the UI thread (`deep`: also scan save files and the account's saves).
+    pub(super) fn spawn_saves(&mut self, deep: bool, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_some_and(|l| l.settings.saves_engine == SavesEngine::Ludusavi) {
+            self.saves = crate::services::saves::SaveIndex::default();
+            return;
+        }
+        let deep = deep || self.ui.saves_only;
+        let paths = self.data_paths.clone();
+        let games: Vec<crate::services::saves::GameRef> = self
+            .lib
+            .as_ref()
+            .map(|lib| {
+                lib.games
+                    .iter()
+                    .map(|g| crate::services::saves::GameRef {
+                        key: g.key.clone(),
+                        app_name: g.app_name.clone(),
+                        title: g.title.clone(),
+                        runner: g.runner.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.saves.generation += 1;
+        let generation = self.saves.generation;
+        self.saves.loading = true;
+        let task = cx.spawn(async move |this, cx| {
+            let mut index = cx.background_spawn(async move { crate::services::saves::build(&paths, &games, deep) }).await;
+            this.update(cx, |this, cx| {
+                if this.saves.generation != generation {
+                    return;
+                }
+                index.generation = generation;
+                this.saves = index;
+                this.saves.loading = false;
+                this.refresh_groups();
+                this.prune_selection(cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.saves_task = Some(task);
     }
 
     /// Whether a session of `game` ends with a save backup.
     pub(super) fn auto_backup(&self, game: &CollectionGame) -> bool {
-        self.lib.as_ref().is_some_and(|l| l.settings.ludusavi.auto_backup_for(&game.runner, &game.app_name))
+        self.lib.as_ref().is_some_and(|l| match l.settings.saves_engine {
+            SavesEngine::Ludusavi => l.settings.ludusavi.auto_backup_for(&game.runner, &game.app_name),
+            SavesEngine::Native => l.settings.saves.auto_backup_for(&game.runner, &game.app_name),
+        })
     }
 
     pub(super) fn set_auto_backup(&mut self, key: &str, on: bool, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.clone() else { return };
         let Some(game) = lib.get(key) else { return };
+        let engine = lib.settings.saves_engine;
         let (paths, runner, app_name) = (self.data_paths.clone(), game.runner.clone(), game.app_name.clone());
         cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async move { set_auto_backup(&paths, &runner, &app_name, on) }).await;
+            let res = cx
+                .background_spawn(async move {
+                    match engine {
+                        SavesEngine::Ludusavi => set_ludusavi_auto_backup(&paths, &runner, &app_name, on),
+                        SavesEngine::Native => set_saves_auto_backup(&paths, &runner, &app_name, on),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if let Err(err) = res {
                     this.show_toast(tr!("Could not save the setting: {error}", error = format!("{err:#}")), true, cx);
                 }
                 this.facts.forget();
                 this.reload(cx);
+                this.spawn_saves(true, cx);
             })
             .ok();
         })

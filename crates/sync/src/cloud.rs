@@ -228,7 +228,27 @@ fn backup_zip(backup: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Mirrors Ludusavi's backup folder (`saves`) into `Saves/<PC>`.
+/// Whether the save backup folder has anything the account does not have yet
+/// (what [`upload_saves`] would send). When it matches what went up already,
+/// the automatic upload skips the rclone run — and the Collection's progress
+/// — instead of sending the same files again after every game.
+pub fn saves_behind(app: &AppPaths, saves: &Path, manual: bool) -> bool {
+    let Ok(p) = prefs_for(app, Upload::Saves, manual) else { return false };
+    // An empty or missing folder goes to `upload_saves` so its error is recorded.
+    if fs::read_dir(saves).map_or(true, |mut d| d.next().is_none()) {
+        return true;
+    }
+    let mut files = BTreeMap::new();
+    for f in usage::walk(saves) {
+        if !f.rel.ends_with(".tmp") {
+            files.insert(f.rel, f.size);
+        }
+    }
+    let sent = sent::load(app, &p.destination());
+    files != sent.saves
+}
+
+/// Mirrors the save backup folder (`saves`) into `Saves/<PC>`.
 pub fn upload_saves(
     data: &DataPaths,
     app: &AppPaths,
@@ -374,13 +394,14 @@ pub fn download_backup(data: &DataPaths, app: &AppPaths, backup: &CloudBackup, i
 }
 
 /// What the account holds to bring back to a PC (a new one, or one
-/// formatted): the backups, the PCs with game saves, whether screenshots.
+/// formatted): the backups, the PCs with save folders, whether screenshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InCloud {
     /// Newest first.
     pub backups: Vec<CloudBackup>,
-    /// The PCs whose game saves are there (`Saves/<pc>`).
-    pub saves: Vec<String>,
+    /// The PCs whose game saves are there (`Saves/<pc>`), with the game
+    /// folders under each.
+    pub saves: BTreeMap<String, Vec<String>>,
     pub captures: bool,
 }
 
@@ -388,13 +409,43 @@ impl InCloud {
     /// Every PC with something there, the one of the newest backup first.
     pub fn pcs(&self) -> Vec<String> {
         let mut pcs: Vec<String> = Vec::new();
-        for pc in self.backups.iter().map(|b| &b.pc).chain(self.saves.iter()) {
+        for pc in self.backups.iter().map(|b| &b.pc).chain(self.saves.keys()) {
             if !pcs.contains(pc) {
                 pcs.push(pc.clone());
             }
         }
         pcs
     }
+
+    /// `pc` sent game saves.
+    pub fn has_saves(&self, pc: &str) -> bool {
+        self.saves.get(pc).is_some_and(|folders| !folders.is_empty())
+    }
+}
+
+/// The game folders under `Saves/<pc>/` for every PC that has any.
+fn list_save_folders(rc: &Rclone, root: &str) -> Result<BTreeMap<String, Vec<String>>, SyncError> {
+    let saves_root = remote_path(root, SAVES_DIR);
+    let pcs = rc.list(&saves_root, true).map_err(cloud_error)?;
+    let mut out = BTreeMap::new();
+    for pc in pcs {
+        let folders = rc.list(&remote_path(&saves_root, &pc), true).map_err(cloud_error)?;
+        if !folders.is_empty() {
+            out.insert(pc, folders);
+        }
+    }
+    Ok(out)
+}
+
+/// For each PC that has game saves in the account: its `Saves/<pc>/` game
+/// folders. Silent when sync is off; a network error is returned.
+pub fn cloud_save_folders(data: &DataPaths, app: &AppPaths) -> Result<BTreeMap<String, Vec<String>>, SyncError> {
+    let p = prefs::load(app).map_err(|e| SyncError::Data(format!("{e:#}")))?;
+    if !p.ready() {
+        return Err(SyncError::Off);
+    }
+    let (rc, root) = root(data, app, &p)?;
+    list_save_folders(&rc, &root)
 }
 
 /// Lists what can be brought back (a few listings, when the user asks).
@@ -402,15 +453,15 @@ pub fn in_cloud(data: &DataPaths, app: &AppPaths) -> Result<InCloud, SyncError> 
     let backups = list_backups(data, app)?;
     let p = prefs::load(app).map_err(|e| SyncError::Data(format!("{e:#}")))?;
     let (rc, root) = root(data, app, &p)?;
-    let saves = rc.list(&remote_path(&root, SAVES_DIR), true).map_err(cloud_error)?;
+    let saves = list_save_folders(&rc, &root)?;
     let captures = !rc.list(&remote_path(&root, CAPTURES_DIR), true).map_err(cloud_error)?.is_empty();
     Ok(InCloud { backups, saves, captures })
 }
 
-/// Brings the game saves `pc` sent into `into`, Ludusavi's backup folder:
+/// Brings the game saves `pc` sent into `into` (the save backup folder):
 /// only its backups come back, a game's own save folder is never touched
-/// (restoring one is Ludusavi's, from the game's Saves tab). What is newer
-/// here stays; nothing here is deleted.
+/// (restoring one is from the game's Saves tab). What is newer here stays;
+/// nothing here is deleted.
 pub fn download_saves(
     data: &DataPaths,
     app: &AppPaths,
@@ -489,6 +540,50 @@ mod tests {
 
     fn entry(side: Side, path: &str, part: Part) -> FileEntry {
         FileEntry { side, path: path.into(), size: 2, mtime_ms: 0, sha256: String::new(), part }
+    }
+
+    #[test]
+    fn saves_are_behind_only_when_they_differ_from_what_went_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppPaths { config: dir.path().join("config"), cache: dir.path().join("cache") };
+        let saves = dir.path().join("saves");
+        fs::create_dir_all(saves.join("Game [1]/20261220T100000Z")).unwrap();
+        fs::write(saves.join("Game [1]/20261220T100000Z/a.sav"), b"save").unwrap();
+        fs::write(saves.join("Game [1]/20261220T100000Z/b.tmp"), b"tmp").unwrap();
+        let destination = "folder:/mnt/cloud";
+        crate::prefs::save(
+            &app,
+            &crate::prefs::SyncPrefs { saves: Mode::Auto, provider: Provider::Folder, folder: "/mnt/cloud".into(), ..Default::default() },
+        )
+        .unwrap();
+        assert!(saves_behind(&app, &saves, false), "nothing went up yet");
+        sent::update(&app, destination, |s| {
+            s.saves.insert("Game [1]/20261220T100000Z/a.sav".into(), 4);
+        })
+        .unwrap();
+        assert!(!saves_behind(&app, &saves, false), "the same files already went up");
+        fs::write(saves.join("Game [1]/20261220T100000Z/b.sav"), b"new").unwrap();
+        assert!(saves_behind(&app, &saves, false), "a new save file");
+        fs::write(saves.join("Game [1]/20261220T100000Z/b.sav"), b"newer").unwrap();
+        assert!(saves_behind(&app, &saves, false), "the file changed size");
+        fs::remove_file(saves.join("Game [1]/20261220T100000Z/b.sav")).unwrap();
+        assert!(!saves_behind(&app, &saves, false), "only ignored .tmp differs");
+    }
+
+    #[test]
+    fn upload_is_off_when_the_saves_setting_does_not_let_it_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppPaths { config: dir.path().join("config"), cache: dir.path().join("cache") };
+        let saves = dir.path().join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"save").unwrap();
+        crate::prefs::save(
+            &app,
+            &crate::prefs::SyncPrefs { saves: Mode::Manual, provider: Provider::Folder, folder: "/mnt/cloud".into(), ..Default::default() },
+        )
+        .unwrap();
+        assert!(!saves_behind(&app, &saves, false), "automatic uploads stay off");
+        assert!(saves_behind(&app, &saves, true), "a manual send goes");
     }
 
     #[test]

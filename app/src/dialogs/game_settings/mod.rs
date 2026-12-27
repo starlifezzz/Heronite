@@ -21,6 +21,7 @@ use heronite_data::collection::Game;
 use heronite_data::cover_family::CoverFamilies;
 use heronite_data::custom_fields::CustomFields;
 use heronite_data::models::{CollectionGameArt, CollectionGameMetadata};
+use heronite_data::settings::SavesEngine;
 use heronite_i18n::tr;
 use heronite_images::ImageRef;
 use heronite_metadata::{ArtKind, MetadataService};
@@ -28,14 +29,16 @@ use heronite_metadata::{ArtKind, MetadataService};
 use super::art_images::{picture, DialogImages};
 use super::covers::CoversDialog;
 use super::custom_fields::CustomFieldsDialog;
+use super::ludusavi_save_backups;
 use super::metadata::MetadataDialog;
 use super::metadata_wizard::hub;
-use super::save_backups::{self, SaveBackupsView};
+use super::save_backups;
 use super::screenshot_art::ScreenshotArtDialog;
 use super::settings_panel::{GameFacts, PanelEvent, Section, SettingsPanel, Target, View};
 use super::web_image::WebImageDialog;
 use super::{DialogCtx, DialogEvent};
 use crate::console::motion::{Axis as GlideAxis, Glide};
+use crate::console::{Hint, Pad};
 use crate::theme;
 use crate::ui::controls::{action_button, button, close_button, error_box, ButtonKind};
 use crate::ui::dialog::{drawer_bar, drawer_header, drawer_to_top, drawer_with_menu, DrawerProps};
@@ -84,6 +87,75 @@ enum Nested {
     CustomFields(Entity<CustomFieldsDialog>, #[allow(dead_code)] Subscription),
 }
 
+/// The Saves tab, from whichever backup engine is selected.
+#[derive(Clone)]
+pub(super) enum Backups {
+    Native(Entity<save_backups::SaveBackupsView>),
+    Ludusavi(Entity<ludusavi_save_backups::SaveBackupsView>),
+}
+
+impl Backups {
+    pub(super) fn shown(&self, cx: &mut Context<GameSettingsDialog>) {
+        match self {
+            Backups::Native(v) => {
+                v.update(cx, |v, cx| v.shown(cx));
+            }
+            Backups::Ludusavi(v) => {
+                v.update(cx, |v, cx| v.shown(cx));
+            }
+        }
+    }
+
+    pub(super) fn console_reset(&self, cx: &mut Context<GameSettingsDialog>) {
+        match self {
+            Backups::Native(v) => v.update(cx, |v, _| v.console_reset()),
+            Backups::Ludusavi(v) => v.update(cx, |v, _| v.console_reset()),
+        }
+    }
+
+    pub(super) fn console_more(&self, cx: &App) -> (bool, bool) {
+        match self {
+            Backups::Native(v) => v.read(cx).console_more(),
+            Backups::Ludusavi(v) => v.read(cx).console_more(),
+        }
+    }
+
+    pub(super) fn set_console_active(&self, cx: &mut Context<GameSettingsDialog>, on: bool) {
+        match self {
+            Backups::Native(v) => v.update(cx, |v, _| v.set_console_active(on)),
+            Backups::Ludusavi(v) => v.update(cx, |v, _| v.set_console_active(on)),
+        }
+    }
+
+    pub(super) fn captures(&self, cx: &App, pad: Pad) -> bool {
+        match self {
+            Backups::Native(v) => v.read(cx).captures(pad),
+            Backups::Ludusavi(v) => v.read(cx).captures(pad),
+        }
+    }
+
+    pub(super) fn on_pad(&self, pad: Pad, window: &mut Window, cx: &mut Context<GameSettingsDialog>) -> bool {
+        match self {
+            Backups::Native(v) => v.update(cx, |v, cx| v.on_pad(pad, window, cx)),
+            Backups::Ludusavi(v) => v.update(cx, |v, cx| v.on_pad(pad, window, cx)),
+        }
+    }
+
+    pub(super) fn hints(&self, cx: &App) -> Vec<Hint> {
+        match self {
+            Backups::Native(v) => v.read(cx).hints(cx),
+            Backups::Ludusavi(v) => v.read(cx).hints(cx),
+        }
+    }
+
+    pub(super) fn element(&self, _cx: &App) -> AnyElement {
+        match self {
+            Backups::Native(v) => v.clone().into_any_element(),
+            Backups::Ludusavi(v) => v.clone().into_any_element(),
+        }
+    }
+}
+
 pub struct GameSettingsDialog {
     ctx: DialogCtx,
     service: Arc<MetadataService>,
@@ -124,7 +196,7 @@ pub struct GameSettingsDialog {
     /// The search field still holds a search that was left.
     search_stale: bool,
     panel: Option<Entity<SettingsPanel>>,
-    backups: Option<Entity<SaveBackupsView>>,
+    backups: Option<Backups>,
     /// Console mode: the stop of the column (`None`: the one of `tab`), and
     /// whether the rows beside it have the focus.
     console_nav: Option<console::Stop>,
@@ -210,11 +282,19 @@ impl GameSettingsDialog {
             }
         })
         .detach();
-        let backups = save_backups::has_tab(&game).then(|| {
-            let view = cx.new(|_| SaveBackupsView::new(ctx.data_paths.clone(), &game));
-            cx.observe(&view, |_, _, cx| cx.notify()).detach();
-            cx.subscribe(&view, |_, _, &(), cx| cx.emit(DialogEvent::Changed)).detach();
-            view
+        let backups = save_backups::has_tab(&game).then(|| match ctx.lib.settings.saves_engine {
+            SavesEngine::Ludusavi => {
+                let view = cx.new(|_| ludusavi_save_backups::SaveBackupsView::new(ctx.data_paths.clone(), &game));
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe(&view, |_, _, &(), cx| cx.emit(DialogEvent::Changed)).detach();
+                Backups::Ludusavi(view)
+            }
+            SavesEngine::Native => {
+                let view = cx.new(|_| save_backups::SaveBackupsView::new(ctx.data_paths.clone(), &game));
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe(&view, |_, _, &(), cx| cx.emit(DialogEvent::Changed)).detach();
+                Backups::Native(view)
+            }
         });
         let mut this = Self {
             service,

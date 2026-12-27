@@ -178,7 +178,6 @@
   "Transparent": "Saydam",
   "Check for updates": "Güncellemeleri denetle",
   "Checking for updates…": "Güncellemeler denetleniyor…",
-  "Ludusavi was not found": "Ludusavi bulunamadı",
   "Version": "Sürüm",
   "unknown": "bilinmiyor",
   "No Wine version was found, download one from the Wine Manager": "Wine sürümü bulunamadı. Wine Yöneticisi’nden bir sürüm indirin.",
@@ -240,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "{program} programını oyun klasöründen çalıştırmak için ./{program} yazın",
   "{program} is not in the game folder": "{program} oyun klasöründe değil",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "{program} oyun klasöründe değil. {full} demek istediniz mi? (./, oyun klasörünün içini belirtir)",
-  "{program} was not found: it is not installed": "{program} bulunamadı: yüklü değil"
+  "{program} was not found: it is not installed": "{program} bulunamadı: yüklü değil",
+  "Ludusavi was not found": "Ludusavi bulunamadı"
 }

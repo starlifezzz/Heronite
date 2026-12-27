@@ -74,7 +74,7 @@ impl GameSettingsDialog {
     /// The category shown needs its data (the backups are read then).
     pub(super) fn shown(&self, cx: &mut Context<Self>) {
         if let (Tab::Category(Section::Saves), Some(view)) = (self.tab, &self.backups) {
-            view.update(cx, |v, cx| v.shown(cx));
+            view.shown(cx);
         }
     }
 
@@ -186,11 +186,11 @@ impl GameSettingsDialog {
         let own = self.tab.category().is_some_and(|s| self.panel.as_ref().is_some_and(|p| p.read(cx).offers(s)));
         if backups {
             if let Some(b) = &self.backups {
-                b.update(cx, |b, cx| b.shown(cx));
+                b.shown(cx);
             }
             col = col
                 .when(own || view != View::Section, |d| d.child(caption(tr!("Backups"))))
-                .children(self.backups.clone().map(|b| div().mb(px(6.)).child(b)));
+                .children(self.backups.as_ref().map(|b| div().mb(px(6.)).child(b.element(cx))));
         }
         // Nor "No matches" under what was found here.
         let panel = self.panel.clone().filter(|p| match &view {

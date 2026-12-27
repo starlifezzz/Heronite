@@ -14,6 +14,12 @@ pub struct CollectionSettingsFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ludusavi: Option<LudusaviSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub saves: Option<SavesSettings>,
+    /// Which save backup engine the app uses: `"ludusavi"` (default) or
+    /// `"native"` (Heronite's built-in engine, experimental).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saves_engine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grey_uninstalled_games: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundSettings>,
@@ -63,6 +69,7 @@ pub struct BackupSettings {
     pub extra: Extra,
 }
 
+/// The `ludusavi` section of `settings.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LudusaviSettings {
@@ -105,6 +112,8 @@ pub struct LudusaviSettings {
     #[serde(flatten)]
     pub extra: Extra,
 }
+
+pub use heronite_saves::config::{LearnedSavePath, SavesGamePaths, SavesMode, SavesPath, SavesSettings};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

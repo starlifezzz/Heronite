@@ -178,7 +178,6 @@
   "Transparent": "Transparente",
   "Check for updates": "Verificar atualizações",
   "Checking for updates…": "Verificando atualizações…",
-  "Ludusavi was not found": "O Ludusavi não foi encontrado",
   "Version": "Versão",
   "unknown": "desconhecido",
   "No Wine version was found, download one from the Wine Manager": "Nenhuma versão do Wine foi encontrada, baixe uma do Gerenciador de Wine",
@@ -240,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "Para rodar {program} da pasta do jogo, escreva ./{program}",
   "{program} is not in the game folder": "{program} não está na pasta do jogo",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "{program} não está na pasta do jogo. Você quis dizer {full}? (./ significa \"dentro da pasta do jogo\")",
-  "{program} was not found: it is not installed": "{program} não foi encontrado: não está instalado"
+  "{program} was not found: it is not installed": "{program} não foi encontrado: não está instalado",
+  "Ludusavi was not found": "O Ludusavi não foi encontrado"
 }

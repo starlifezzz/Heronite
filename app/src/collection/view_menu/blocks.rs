@@ -187,13 +187,23 @@ impl CollectionView {
     pub(super) fn vm_only(&self, cx: &mut Context<Self>) -> Div {
         let d = self.vm_density();
         let kinds = [(Only::Favourites, Icon::Star), (Only::Updates, Icon::Update), (Only::Offline, Icon::WifiOff)];
-        let pills = kinds.into_iter().map(|(o, ic)| {
-            let on = self.only_on(o);
-            pill(("vm-only", o as usize), d, on)
-                .child(option_icon(ic, on))
-                .child(o.label())
-                .on_click(cx.listener(move |this, _, _, cx| this.apply_pick(&Pick::Only(o), cx)))
-        });
+        let mut pills: Vec<_> = kinds
+            .into_iter()
+            .map(|(o, ic)| {
+                let on = self.only_on(o);
+                pill(("vm-only", o as usize), d, on)
+                    .child(option_icon(ic, on))
+                    .child(o.label())
+                    .on_click(cx.listener(move |this, _, _, cx| this.apply_pick(&Pick::Only(o), cx)))
+            })
+            .collect();
+        let saved_on = self.ui.saves_only;
+        pills.push(
+            pill("vm-only-saved", d, saved_on)
+                .child(option_icon(Icon::Save, saved_on))
+                .child(tr!("Saved only"))
+                .on_click(cx.listener(|this, _, _, cx| this.apply_pick(&Pick::SavedOnly, cx))),
+        );
         menu_line(d, Icon::Checklist, tr!("Only"), None, pills_line(d).children(pills))
     }
 

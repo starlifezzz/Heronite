@@ -262,8 +262,8 @@ impl OnboardingDialog {
         } else {
             line(Step::Overlay.icon(), Step::Overlay.title(), dim(tr!("Not on this desktop"))).into_any_element()
         };
-        let saves = match f.ludusavi {
-            Some(false) if !f.saves => {
+        let saves = match (self.ctx.lib.settings.saves_engine, f.ludusavi) {
+            (heronite_data::settings::SavesEngine::Ludusavi, Some(false)) if !f.saves => {
                 let setup = button_sm("onb-saves-setup", ButtonKind::Ghost, tr!("Set up"))
                     .on_click(cx.listener(|this, _, _, cx| this.go(Step::Saves, Action::Settings(Section::Saves), cx)));
                 line(Step::Saves.icon(), Step::Saves.title(), self.settled(Step::Saves, setup.into_any_element(), false, cx))

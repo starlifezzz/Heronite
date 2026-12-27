@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
+use heronite_data::models::SavesMode;
 use heronite_data::overlay_prefs::OverlayPrefs;
+use heronite_data::settings::SavesEngine;
 use heronite_data::{AppPaths, Library};
 use heronite_i18n::{tr, trn};
 
@@ -245,7 +247,10 @@ impl Facts {
             overlay_why,
             screenshots: lib.settings.screenshots.capture_enabled,
             shot_key: Some(lib.settings.screenshots.capture_accelerator.clone()).filter(|k| !k.is_empty()).unwrap_or_else(|| "F10".into()),
-            saves: lib.settings.ludusavi.enabled,
+            saves: match lib.settings.saves_engine {
+                SavesEngine::Ludusavi => lib.settings.ludusavi.enabled,
+                SavesEngine::Native => lib.settings.saves.mode() != SavesMode::Off,
+            },
             ludusavi: None,
             tray: crate::system::settings::SysSettings::load(data_paths).exit_to_tray,
             grid_view: heronite_data::ui_state::UiState::load(app).grid_view,
