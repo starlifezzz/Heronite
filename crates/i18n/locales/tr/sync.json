@@ -149,5 +149,6 @@
   "Save backups go up after each game.": "Kayıt yedekleri her oyundan sonra yüklenir.",
   "Backups are off: choose a backup folder in {place}.": "Yedeklemeler kapalı. {place} bölümünden yedek klasörünü seçin.",
   "Choose a backup folder in {place} first.": "Önce {place} bölümünde bir yedek klasörü seçin.",
-  "Choose a screenshots folder in {place} first.": "Önce {place} bölümünden bir ekran görüntüsü klasörü seçin."
+  "Choose a screenshots folder in {place} first.": "Önce {place} bölümünden bir ekran görüntüsü klasörü seçin.",
+  "Set Ludusavi's backup folder in {place} first.": "Önce {place} bölümünde Ludusavi’nin yedek klasörünü belirleyin."
 }

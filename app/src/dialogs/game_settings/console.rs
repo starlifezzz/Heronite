@@ -122,10 +122,8 @@ impl GameSettingsDialog {
             });
         }
         if let (Stop::Backups, Some(view)) = (to, &self.backups) {
-            view.update(cx, |v, cx| {
-                v.console_reset();
-                v.shown(cx);
-            });
+            view.console_reset(cx);
+            view.shown(cx);
         }
         cx.notify();
     }
@@ -376,9 +374,9 @@ impl GameSettingsDialog {
         let body: AnyElement = match (stop, &self.panel) {
             (Stop::Backups, _) => {
                 if let Some(view) = &self.backups {
-                    view.update(cx, |v, _| v.set_console_active(active));
+                    view.set_console_active(cx, active);
                 }
-                div().flex().flex_col().size_full().children(self.backups.clone()).into_any_element()
+                div().flex().flex_col().size_full().children(self.backups.as_ref().map(|b| b.element(cx))).into_any_element()
             }
             (Stop::Category(_) | Stop::Changed, Some(panel)) => {
                 panel.update(cx, |p, _| {
@@ -395,7 +393,7 @@ impl GameSettingsDialog {
             }
         };
         let (scrolled, more) = match (stop, &self.panel) {
-            (Stop::Backups, _) => self.backups.as_ref().map_or((false, false), |b| b.read(cx).console_more()),
+            (Stop::Backups, _) => self.backups.as_ref().map_or((false, false), |b| b.console_more(cx)),
             (Stop::Category(_) | Stop::Changed, Some(panel)) => panel.read(cx).console_more(),
             _ => self.console_list.more(),
         };
@@ -509,7 +507,7 @@ impl GameSettingsDialog {
             return true;
         }
         match (stop, self.panel.clone(), self.backups.clone()) {
-            (Stop::Backups, _, Some(view)) => view.update(cx, |v, cx| v.on_pad(pad, window, cx)),
+            (Stop::Backups, _, Some(view)) => view.on_pad(pad, window, cx),
             (Stop::Category(_) | Stop::Changed, Some(panel), _) => {
                 self.console_sync_panel(stop, cx);
                 let used = panel.update(cx, |p, cx| p.on_pad(pad, window, cx));
@@ -535,9 +533,9 @@ impl PadTarget for GameSettingsDialog {
         }
         let stop = self.console_stop(cx);
         // The backups' keyboard and menu keep B and the bumpers.
-        if let (Stop::Backups, Some(view)) = (stop, self.backups.clone()) {
-            if view.read(cx).captures(pad) {
-                return view.update(cx, |v, cx| v.on_pad(pad, window, cx));
+        if let (Stop::Backups, Some(view)) = (stop, &self.backups) {
+            if view.captures(cx, pad) {
+                return view.on_pad(pad, window, cx);
             }
         }
         if matches!(pad, Pad::LB | Pad::RB) {
@@ -571,7 +569,7 @@ impl PadTarget for GameSettingsDialog {
             return vec![hint(Btn::Bumpers, tr!("Categories")), hint(Btn::B, tr!("Done")), hint(Btn::A, tr!("Open"))];
         }
         let mut h = match (stop, &self.panel, &self.backups) {
-            (Stop::Backups, _, Some(view)) => view.read(cx).hints(cx),
+            (Stop::Backups, _, Some(view)) => view.hints(cx),
             (Stop::Category(_) | Stop::Changed, Some(panel), _) => panel.read(cx).hints(cx),
             _ => vec![hint(Btn::A, tr!("Select")), hint(Btn::LeftRight, tr!("Change"))],
         };

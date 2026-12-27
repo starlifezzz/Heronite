@@ -335,5 +335,16 @@
   "e.g. PICO-8, Game Boy Color": "p. ej., PICO-8, Game Boy Color",
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "Aparece con este nombre en tu biblioteca y en las categorías. Puede que los metadatos automáticos de la consola no coincidan.",
   "System / profile": "Sistema / perfil",
-  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Uno por sistema. Los argumentos pueden usar {ImagePath} (la ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} y {InstallDir}."
+  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Uno por sistema. Los argumentos pueden usar {ImagePath} (la ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} y {InstallDir}.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Se copia tras jugar a cualquier juego de este emulador. Vacío copia cada juego con su propio nombre.",
+  "Each game under its own name": "Cada juego con su propio nombre",
+  "Ludusavi did not find saves for {title}": "Ludusavi no encontró partidas guardadas de {title}",
+  "Ludusavi entry": "Entrada de Ludusavi",
+  "Ludusavi entry (optional)": "Entrada de Ludusavi (opcional)",
+  "Set a Ludusavi backup folder in Collection settings": "Define una carpeta de copias de Ludusavi en los ajustes de la Colección",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "El nombre de un juego o entrada personalizada de Ludusavi que guarda las partidas de todos los juegos que ejecuta este emulador. Tras jugar a cualquiera de ellos, se hace la copia de esa entrada. Déjalo vacío para copiar cada juego con su propio nombre.",
+  "Your Ludusavi custom entries": "Tus entradas personalizadas de Ludusavi",
+  "Your Ludusavi custom entries:": "Tus entradas personalizadas de Ludusavi:",
+  "{binary} timed out after {seconds}s": "{binary} superó el tiempo de espera tras {seconds}s",
+  "◀ ▶ picks one for the entry.": "◀ ▶ elige una para la entrada."
 }

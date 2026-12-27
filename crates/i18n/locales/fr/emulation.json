@@ -335,5 +335,16 @@
   "e.g. PICO-8, Game Boy Color": "p. ex. PICO-8, Game Boy Color",
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "Apparaît sous ce nom dans votre bibliothèque et vos catégories. Les métadonnées automatiques de la console risquent de ne pas correspondre.",
   "System / profile": "Système / profil",
-  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Un par système. Les arguments peuvent utiliser {ImagePath} (la ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} et {InstallDir}."
+  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Un par système. Les arguments peuvent utiliser {ImagePath} (la ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} et {InstallDir}.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Sauvegardée après chaque partie d’un jeu de cet émulateur. Vide sauvegarde chaque jeu sous son propre nom.",
+  "Each game under its own name": "Chaque jeu sous son propre nom",
+  "Ludusavi did not find saves for {title}": "Ludusavi n’a pas trouvé de sauvegardes pour {title}",
+  "Ludusavi entry": "Entrée Ludusavi",
+  "Ludusavi entry (optional)": "Entrée Ludusavi (facultatif)",
+  "Set a Ludusavi backup folder in Collection settings": "Définissez un dossier de copies de sauvegarde Ludusavi dans les paramètres de la Collection",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "Le nom d’un jeu ou d’une entrée personnalisée de Ludusavi qui contient les sauvegardes de tous les jeux lancés par cet émulateur. Après une partie de l’un d’eux, c’est cette entrée qui est sauvegardée. Laissez vide pour sauvegarder chaque jeu sous son propre nom.",
+  "Your Ludusavi custom entries": "Vos entrées Ludusavi personnalisées",
+  "Your Ludusavi custom entries:": "Vos entrées Ludusavi personnalisées :",
+  "{binary} timed out after {seconds}s": "{binary} a dépassé le délai de {seconds}s",
+  "◀ ▶ picks one for the entry.": "◀ ▶ en choisit une pour l’entrée."
 }

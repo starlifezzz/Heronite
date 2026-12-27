@@ -10,6 +10,7 @@ pub mod roots;
 
 pub use heronite_saves::engine::{features, legacy, list, manifest, periodic, precise, scan, snapshot, vdf, watch, wine, yaml};
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -99,10 +100,46 @@ impl SavesHost for SavesEnv<'_> {
     }
 
     fn shared_wine_prefixes(&self, home: &str) -> Vec<String> {
-        vec![
+        let mut shared = vec![
             format!("{}/default", heronite_data::game_config::default_wine_prefix_dir(home)),
             heronite_data::game_config::shared_wine_prefix(home),
-        ]
+            format!("{}/.wine", home.trim_end_matches(['/', '\\'])),
+        ];
+        let global = heronite_data::game_config::load_global(self.paths, home);
+        if let Some(prefix) = global.get("winePrefix").and_then(serde_json::Value::as_str).map(str::trim).filter(|p| !p.is_empty()) {
+            shared.push(prefix.to_string());
+        }
+        // A prefix explicitly configured for more than one game is shared.
+        let mut users: BTreeMap<String, (String, usize)> = BTreeMap::new();
+        if let Ok(entries) = std::fs::read_dir(self.paths.games_config_dir()) {
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Some(app_name) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+                let doc = heronite_data::json_store::read_value(&path).unwrap_or(serde_json::Value::Null);
+                let Some(raw) = doc.get(app_name).and_then(|s| s.get("winePrefix")).and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                let raw = raw.trim();
+                if raw.is_empty() {
+                    continue;
+                }
+                let prefix = heronite_data::game_config::expand_tilde(raw, home);
+                let normalized = {
+                    let p = prefix.trim_end_matches(['/', '\\']);
+                    if cfg!(windows) {
+                        p.to_ascii_lowercase()
+                    } else {
+                        p.to_string()
+                    }
+                };
+                users.entry(normalized).or_insert_with(|| (prefix.clone(), 0)).1 += 1;
+            }
+        }
+        shared.extend(users.into_values().filter(|(_, count)| *count > 1).map(|(prefix, _)| prefix));
+        shared
     }
 
     fn epic_save_path(&self, app_name: &str) -> Option<String> {

@@ -335,5 +335,16 @@
   "e.g. PICO-8, Game Boy Color": "ör. PICO-8, Game Boy Color",
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "Kütüphanenizde ve kategorilerde bu adla görünür. Konsolun otomatik üst verileri eşleşmeyebilir.",
   "System / profile": "Sistem / profil",
-  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Sistem başına bir tane. Argümanlarda {ImagePath} (ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} ve {InstallDir} kullanılabilir."
+  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Sistem başına bir tane. Argümanlarda {ImagePath} (ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} ve {InstallDir} kullanılabilir.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Bu emülatörde herhangi bir oyun oynandıktan sonra yedeklenir. Boş bırakılırsa her oyun kendi adıyla yedeklenir.",
+  "Each game under its own name": "Her oyun kendi adıyla",
+  "Ludusavi did not find saves for {title}": "Ludusavi, {title} için kayıt bulamadı",
+  "Ludusavi entry": "Ludusavi girdisi",
+  "Ludusavi entry (optional)": "Ludusavi kaydı (isteğe bağlı)",
+  "Set a Ludusavi backup folder in Collection settings": "Koleksiyon ayarlarında bir Ludusavi yedek klasörü seçin",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "Bu emülatörün çalıştırdığı tüm oyunların kayıtlarını tutan Ludusavi oyununun veya özel girdisinin adı. Bu oyunlardan herhangi biri oynandıktan sonra o girdi yedeklenir. Her oyunu kendi adıyla yedeklemek için boş bırakın.",
+  "Your Ludusavi custom entries": "Ludusavi özel girdileriniz",
+  "Your Ludusavi custom entries:": "Ludusavi özel girdileriniz:",
+  "{binary} timed out after {seconds}s": "{binary}, {seconds} saniye sonra zaman aşımına uğradı",
+  "◀ ▶ picks one for the entry.": "Bu öğede seçim yapmak için ◀ ▶ tuşlarını kullanın."
 }

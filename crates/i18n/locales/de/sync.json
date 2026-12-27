@@ -149,5 +149,6 @@
   "Save backups go up after each game.": "Speicherstand-Backups werden nach jedem Spiel hochgeladen.",
   "Backups are off: choose a backup folder in {place}.": "Backups sind aus: Wähle einen Backup-Ordner unter {place}.",
   "Choose a backup folder in {place} first.": "Wähle zuerst einen Backup-Ordner unter {place}.",
-  "Choose a screenshots folder in {place} first.": "Wähle zuerst einen Screenshot-Ordner unter {place}."
+  "Choose a screenshots folder in {place} first.": "Wähle zuerst einen Screenshot-Ordner unter {place}.",
+  "Set Ludusavi's backup folder in {place} first.": "Lege zuerst den Backup-Ordner von Ludusavi unter {place} fest."
 }

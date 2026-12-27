@@ -335,5 +335,16 @@
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "ライブラリとカテゴリでこの名前として表示されます。自動取得されるゲーム機のメタデータと一致しない場合があります。",
   "System / profile": "システム / プロファイル",
   "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "システムごとに 1 つ。引数では {ImagePath}(ROM)、{ImageName}、{ImageNameNoExt}、{ImageDir}、{EmulatorDir}、{CorePath}、{Name}、{InstallDir} が使用できます。",
-  "Art found, but the images you chose were kept.": "アートは見つかりましたが、選択した画像を保持しました。"
+  "Art found, but the images you chose were kept.": "アートは見つかりましたが、選択した画像を保持しました。",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "このエミュレーターのゲームをプレイした後にバックアップされます。空欄にすると、各ゲームがそれぞれの名前でバックアップされます。",
+  "Each game under its own name": "各ゲームをそれぞれの名前で",
+  "Ludusavi did not find saves for {title}": "Ludusaviは{title}のセーブデータが見つかりませんでした",
+  "Ludusavi entry": "Ludusaviのエントリ",
+  "Ludusavi entry (optional)": "Ludusaviのエントリ（任意）",
+  "Set a Ludusavi backup folder in Collection settings": "コレクションの設定でLudusaviのバックアップフォルダーを設定する",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "このエミュレーターで実行するすべてのゲームのセーブを保持する、Ludusavi内のゲームまたはカスタムエントリの名前。いずれかをプレイすると、そのエントリがバックアップされます。空欄にすると、各ゲームがそれぞれの名前でバックアップされます。",
+  "Your Ludusavi custom entries": "Ludusaviのカスタムエントリ",
+  "Your Ludusavi custom entries:": "Ludusaviのカスタムエントリ：",
+  "{binary} timed out after {seconds}s": "{binary}が{seconds}秒でタイムアウトしました",
+  "◀ ▶ picks one for the entry.": "◀ ▶ で1つ選択します。"
 }

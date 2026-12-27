@@ -13,6 +13,7 @@ pub mod heading;
 pub mod hidden_parts;
 pub mod hui;
 pub mod lsfg;
+pub mod ludusavi;
 pub mod release_notes;
 pub mod replaced_pages;
 mod scrollbar;

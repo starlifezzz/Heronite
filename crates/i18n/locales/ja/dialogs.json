@@ -588,5 +588,11 @@
   "Started outside Heronite": "Heronite の外で起動",
   "A save backup is already running. Wait a moment and try again.": "セーブデータのバックアップがすでに実行中です。少し待ってからもう一度お試しください。",
   "Saved a backup for {name} in {path}.": "{name} のバックアップを {path} に保存しました。",
-  "Saved a backup for {name}.": "{name} のバックアップを保存しました。"
+  "Saved a backup for {name}.": "{name} のバックアップを保存しました。",
+  "Backing up saves with Ludusavi…": "Ludusavi でセーブをバックアップ中…",
+  "Ludusavi is already backing up a save. Wait a moment and try again.": "Ludusavi はすでにセーブをバックアップしています。少し待ってからもう一度お試しください。",
+  "Ludusavi save backup": "Ludusavi セーブバックアップ",
+  "Saved a Ludusavi backup for {name} in {path}.": "{name} の Ludusavi バックアップを {path} に保存しました。",
+  "Saved a Ludusavi backup for {name}.": "{name} の Ludusavi バックアップを保存しました。",
+  "Show in folder": "フォルダーで表示"
 }

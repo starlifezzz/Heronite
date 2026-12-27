@@ -253,5 +253,6 @@
   "They show as not installed, with their details, covers, status, play time and rating.": "Они отображаются как неустановленные, с описанием, обложками, статусом, временем и оценкой.",
   "Bring in its Steam, Epic, GOG and other store games": "Добавлять игры Steam, Epic, GOG и других магазинов",
   "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "Их запускает приложение магазина, а {launcher} — только если иначе нельзя. Игра, которая есть здесь и из своего магазина, отображается дважды.",
-  "Save backups, restores and a game's save folders": "Резервные копии сохранений, восстановление и папки сохранений игры"
+  "Save backups, restores and a game's save folders": "Резервные копии сохранений, восстановление и папки сохранений игры",
+  "Ludusavi backup failed: {error}": "Ошибка резервного копирования Ludusavi: {error}"
 }

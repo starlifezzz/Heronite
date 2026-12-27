@@ -653,7 +653,12 @@ impl CollectionView {
         if !open {
             return Some(row);
         }
-        let global_enabled = self.lib.as_ref().is_some_and(|l| matches!(l.settings.saves.mode(), heronite_data::models::SavesMode::Auto));
+        let global_enabled = self.lib.as_ref().is_some_and(|l| match l.settings.saves_engine {
+            heronite_data::settings::SavesEngine::Ludusavi => l.settings.ludusavi.enabled,
+            heronite_data::settings::SavesEngine::Native => {
+                matches!(l.settings.saves.mode(), heronite_data::models::SavesMode::Auto)
+            }
+        });
         let rows = actions.into_iter().map(|a| match a.action {
             GameAction::AutoBackup { on } => {
                 let k = key.clone();

@@ -229,8 +229,15 @@ impl LibrarySync {
 /// The save backups folder of the settings (where `Job::Saves` mirrors).
 fn saves_root(data: &heronite_data::DataPaths) -> Option<PathBuf> {
     let s = settings::load(data).ok()?;
-    let probe = heronite_launch::SystemProbe;
-    Some(heronite_emulation::saves::roots::backup_root(data, &s.saves, &probe.home()))
+    match s.saves_engine {
+        heronite_data::settings::SavesEngine::Ludusavi => {
+            s.ludusavi.last_backup_path.as_deref().and_then(|p| Path::new(p).parent()).map(Path::to_path_buf)
+        }
+        heronite_data::settings::SavesEngine::Native => {
+            let probe = heronite_launch::SystemProbe;
+            Some(heronite_emulation::saves::roots::backup_root(data, &s.saves, &probe.home()))
+        }
+    }
 }
 
 /// Runs one upload (blocking): finds what it needs in the settings.
@@ -252,8 +259,17 @@ fn run_job(
             cloud::upload_backup(data, app, &path, s.backup.keep.unwrap_or(DEFAULT_BACKUP_KEEP), manual, cancel)
         }
         Job::Saves => {
-            let probe = heronite_launch::SystemProbe;
-            let root = heronite_emulation::saves::roots::backup_root(data, &s.saves, &probe.home());
+            let root = match s.saves_engine {
+                heronite_data::settings::SavesEngine::Ludusavi => {
+                    // Where Ludusavi last put a game's backup: its backup folder, whether set here or in Ludusavi.
+                    s.ludusavi.last_backup_path.as_deref().and_then(|p| Path::new(p).parent()).map(Path::to_path_buf)
+                }
+                heronite_data::settings::SavesEngine::Native => {
+                    let probe = heronite_launch::SystemProbe;
+                    Some(heronite_emulation::saves::roots::backup_root(data, &s.saves, &probe.home()))
+                }
+            };
+            let Some(root) = root else { return Err(SyncError::Off) };
             cloud::upload_saves(data, app, &root, manual, cancel, on_percent)
         }
         Job::Captures => {

@@ -588,5 +588,11 @@
   "SteamGridDB did not send all its pictures. Search again to get the rest.": "SteamGridDB nie przesłał wszystkich obrazków. Wyszukaj ponownie, aby pobrać resztę.",
   "Pick an image from the web. Collection saves it like a file you selected yourself.": "Wybierz obraz z internetu. Kolekcja zapisze go tak samo jak plik wybrany z dysku.",
   "A game or an app from outside your stores, from its files or by its name alone.": "Gra lub aplikacja spoza twoich sklepów: z plików albo z samej nazwy.",
-  "Started outside Heronite": "Uruchomiona poza Heronite"
+  "Started outside Heronite": "Uruchomiona poza Heronite",
+  "Backing up saves with Ludusavi…": "Kopowanie zapisów za pomocą Ludusavi…",
+  "Ludusavi is already backing up a save. Wait a moment and try again.": "Ludusavi już wykonuje kopię zapasową zapisu gry. Poczekaj chwilę i spróbuj ponownie.",
+  "Ludusavi save backup": "Kopia zapasowa zapisów Ludusavi",
+  "Saved a Ludusavi backup for {name} in {path}.": "Zapisano kopię Ludusavi dla {name} w {path}.",
+  "Saved a Ludusavi backup for {name}.": "Zapisano kopię Ludusavi dla {name}.",
+  "Show in folder": "Pokaż w folderze"
 }

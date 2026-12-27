@@ -149,5 +149,6 @@
   "Backups of your games' saves, only what changed.": "ゲームのセーブデータのバックアップ。変更された分のみです。",
   "Go to the save backup folder only: your games' own save folders are not touched. Restore a game from its Saves tab when you want it back.": "セーブデータのバックアップフォルダーにのみ保存されます。ゲーム本来のセーブフォルダーは変更されません。元に戻したいときは、そのゲームの「セーブ」タブから復元してください。",
   "Save backups go up after each game.": "セーブデータのバックアップは各ゲームの後にアップロードされます。",
-  "The game saves are in the save backup folder. Restore a game from its Saves tab when you want it back.": "ゲームのセーブデータはセーブデータのバックアップフォルダーにあります。元に戻したいときは、そのゲームの「セーブ」タブから復元してください。"
+  "The game saves are in the save backup folder. Restore a game from its Saves tab when you want it back.": "ゲームのセーブデータはセーブデータのバックアップフォルダーにあります。元に戻したいときは、そのゲームの「セーブ」タブから復元してください。",
+  "Set Ludusavi's backup folder in {place} first.": "まず {place} でLudusaviのバックアップフォルダーを設定してください。"
 }

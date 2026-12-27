@@ -253,5 +253,6 @@
   "They show as not installed, with their details, covers, status, play time and rating.": "Ils apparaissent comme non installés, avec leurs détails, jaquettes, statut, temps de jeu et note.",
   "Bring in its Steam, Epic, GOG and other store games": "Importer ses jeux Steam, Epic, GOG et d'autres boutiques",
   "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "L'application de leur boutique les lance, ou {launcher} quand c'est le seul moyen. Un jeu que vous avez aussi ici depuis sa boutique apparaît deux fois.",
-  "Save backups, restores and a game's save folders": "Copies de sauvegarde, restaurations et dossiers de sauvegarde d’un jeu"
+  "Save backups, restores and a game's save folders": "Copies de sauvegarde, restaurations et dossiers de sauvegarde d’un jeu",
+  "Ludusavi backup failed: {error}": "Échec de la copie de sauvegarde Ludusavi : {error}"
 }

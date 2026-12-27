@@ -1,15 +1,19 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::details_url::details_url;
+use heronite_data::settings::SavesEngine;
 use heronite_data::CollectionGame;
-use heronite_emulation::settings_ext::set_saves_auto_backup;
+use heronite_emulation::ludusavi::{LudusaviGame, SystemRunner};
+use heronite_emulation::settings_ext::{set_auto_backup as set_ludusavi_auto_backup, set_saves_auto_backup};
 use heronite_images::{ImageRef, Variant};
 
 use super::game_actions::{GameAction, GameActionItem};
 use super::{achievements, focus, CollectionView};
 use crate::dialogs::epic_confirm::{Confirm, EpicConfirmDialog};
+use crate::dialogs::ludusavi_backup::LudusaviBackupDialog;
 use crate::dialogs::remove_game::RemoveGameDialog;
 use crate::icons::Icon;
 use crate::pages::Page;
@@ -138,6 +142,25 @@ impl CollectionView {
             return;
         }
         let Some(key) = self.selected.as_ref().map(|k| k.to_string()) else { return };
+        if let Some(kind) = which.strip_prefix("ludusavi:") {
+            use crate::dialogs::ludusavi_backup::{describe, Outcome};
+            use heronite_emulation::ludusavi::LudusaviBackupResult;
+            let result = match kind {
+                "busy" => LudusaviBackupResult { skipped_reason: Some("already-running".into()), ..Default::default() },
+                "error" => LudusaviBackupResult { error: Some("Ludusavi was not found".into()), ..Default::default() },
+                _ => LudusaviBackupResult {
+                    ran: true,
+                    game_name: Some("Portal 2".into()),
+                    backup_path: Some("/tmp/heronite-fixture-collection/ludusavi-out/Portal 2".into()),
+                    total_games: Some(1),
+                    ..Default::default()
+                },
+            };
+            let outcome: Outcome = describe(&result, "Portal 2");
+            let view = cx.new(|_| LudusaviBackupDialog::showing(outcome));
+            self.open_dialog(view, cx);
+            return;
+        }
         match which {
             "playtime" => self.open_playtime_settings(&key, window, cx),
             "remove" => self.open_remove_game(&key, cx),
@@ -282,8 +305,26 @@ impl CollectionView {
         self.open_dialog(view, cx);
     }
 
-    /// The game settings on the Saves tab (its backups, and backing them up now).
+    /// Backs up or restores the game's saves: Ludusavi's dialog or the game
+    /// settings' Saves tab, whichever engine is selected.
     pub(super) fn open_save_backups(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.lib.as_ref().map(|l| l.settings.saves_engine).unwrap_or_default();
+        if engine == SavesEngine::Ludusavi {
+            let (Some(ctx), Some(game)) = (self.dialog_ctx(), self.lib.as_ref().and_then(|l| l.get(key)).cloned()) else { return };
+            let target = LudusaviGame {
+                app_name: game.app_name.clone(),
+                title: game.title.clone(),
+                runner: game.runner.clone(),
+                // `steamAppIdFromMeta`: only Steam-launched games.
+                steam_app_id: game.steam_launch_id.clone(),
+                store_game_id: game.meta.as_ref().and_then(|m| m.store_game_id.clone()),
+                emulator_id: LudusaviGame::emulator_of(game.meta.as_deref()),
+                rom_path: LudusaviGame::rom_path_of(game.meta.as_deref()),
+            };
+            let view = cx.new(|cx| LudusaviBackupDialog::new(ctx, target, Arc::new(SystemRunner::default()), cx));
+            self.open_dialog(view, cx);
+            return;
+        }
         use crate::dialogs::game_settings::{GameSettingsDialog, Tab};
         let (Some(ctx), Some(game)) = (self.dialog_ctx(), self.lib.as_ref().and_then(|l| l.get(key)).cloned()) else { return };
         let view =
@@ -302,6 +343,10 @@ impl CollectionView {
     /// Reads the backups of the library's games and the orphan backups off
     /// the UI thread (`deep`: also scan save files and the account's saves).
     pub(super) fn spawn_saves(&mut self, deep: bool, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_some_and(|l| l.settings.saves_engine == SavesEngine::Ludusavi) {
+            self.saves = crate::services::saves::SaveIndex::default();
+            return;
+        }
         let deep = deep || self.ui.saves_only;
         let paths = self.data_paths.clone();
         let games: Vec<crate::services::saves::GameRef> = self
@@ -342,15 +387,26 @@ impl CollectionView {
 
     /// Whether a session of `game` ends with a save backup.
     pub(super) fn auto_backup(&self, game: &CollectionGame) -> bool {
-        self.lib.as_ref().is_some_and(|l| l.settings.saves.auto_backup_for(&game.runner, &game.app_name))
+        self.lib.as_ref().is_some_and(|l| match l.settings.saves_engine {
+            SavesEngine::Ludusavi => l.settings.ludusavi.auto_backup_for(&game.runner, &game.app_name),
+            SavesEngine::Native => l.settings.saves.auto_backup_for(&game.runner, &game.app_name),
+        })
     }
 
     pub(super) fn set_auto_backup(&mut self, key: &str, on: bool, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.clone() else { return };
         let Some(game) = lib.get(key) else { return };
+        let engine = lib.settings.saves_engine;
         let (paths, runner, app_name) = (self.data_paths.clone(), game.runner.clone(), game.app_name.clone());
         cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async move { set_saves_auto_backup(&paths, &runner, &app_name, on) }).await;
+            let res = cx
+                .background_spawn(async move {
+                    match engine {
+                        SavesEngine::Ludusavi => set_ludusavi_auto_backup(&paths, &runner, &app_name, on),
+                        SavesEngine::Native => set_saves_auto_backup(&paths, &runner, &app_name, on),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| {
                 if let Err(err) = res {
                     this.show_toast(tr!("Could not save the setting: {error}", error = format!("{err:#}")), true, cx);

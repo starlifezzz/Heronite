@@ -149,5 +149,6 @@
   "{n} play times": "Wpisy czasu gry: {n}",
   "Backups are off: choose a backup folder in {place}.": "Kopie zapasowe są wyłączone: wybierz folder w sekcji {place}.",
   "Choose a backup folder in {place} first.": "Najpierw wybierz folder kopii zapasowych w sekcji {place}.",
-  "Choose a screenshots folder in {place} first.": "Najpierw wybierz folder zrzutów ekranu w sekcji {place}."
+  "Choose a screenshots folder in {place} first.": "Najpierw wybierz folder zrzutów ekranu w sekcji {place}.",
+  "Set Ludusavi's backup folder in {place} first.": "Najpierw ustaw folder kopii zapasowych Ludusavi w sekcji {place}."
 }

@@ -239,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "Чтобы запустить {program} из папки игры, укажите ./{program}",
   "{program} is not in the game folder": "Файл {program} отсутствует в папке игры",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "Файл {program} отсутствует в папке игры. Возможно, вы имели в виду {full}? (./ означает «внутри папки игры»)",
-  "{program} was not found: it is not installed": "Файл {program} не найден: программа не установлена"
+  "{program} was not found: it is not installed": "Файл {program} не найден: программа не установлена",
+  "Ludusavi was not found": "Ludusavi не найден"
 }

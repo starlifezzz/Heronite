@@ -239,5 +239,6 @@
   "Language and region": "言語と地域",
   "System default ({example})": "システム既定（{example}）",
   "Time format": "時刻形式",
-  "Update with your distro's package manager": "ディストリビューションのパッケージマネージャーで更新"
+  "Update with your distro's package manager": "ディストリビューションのパッケージマネージャーで更新",
+  "Ludusavi was not found": "Ludusavi が見つかりません"
 }

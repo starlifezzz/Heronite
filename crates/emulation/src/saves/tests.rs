@@ -906,6 +906,29 @@ mod roots {
     }
 
     #[test]
+    fn game_roots_custom_global_and_multi_game_prefixes_are_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, home) = data(&dir);
+        let home_str = home.to_string_lossy().into_owned();
+        let game = game("g", "sideload");
+
+        let global = format!("{home_str}/wine/global");
+        json_store::write(&paths.global_config(), &serde_json::json!({ "defaultSettings": { "winePrefix": "~/wine/global" } })).unwrap();
+        let probe = fake_probe(&home).with_path(&join_path(&global, "drive_c"));
+        let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
+        assert_eq!(roots.prefix.as_deref(), Some(global.as_str()));
+        assert!(!roots.dedicated_prefix, "a custom global default prefix is shared");
+
+        let shared = format!("{home_str}/wine/custom-shared");
+        json_store::write(&paths.game_config("g"), &serde_json::json!({ "g": { "winePrefix": &shared } })).unwrap();
+        json_store::write(&paths.game_config("h"), &serde_json::json!({ "h": { "winePrefix": &shared } })).unwrap();
+        let probe = fake_probe(&home).with_path(&join_path(&shared, "drive_c"));
+        let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
+        assert_eq!(roots.prefix.as_deref(), Some(shared.as_str()));
+        assert!(!roots.dedicated_prefix, "a prefix configured for two games is shared");
+    }
+
+    #[test]
     fn game_roots_steam_app_finds_install_userdata_and_dedicated_prefix() {
         let dir = tempfile::tempdir().unwrap();
         let (paths, home) = data(&dir);
@@ -1212,6 +1235,38 @@ mod scan {
         assert_eq!(rels, vec!["game/save/user_0.dat"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_prefix_folders_only_scan_game_named_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("prefix");
+        let user = prefix.join("drive_c/users/steamuser");
+        fs::create_dir_all(&user).unwrap();
+        let host_docs = dir.path().join("host-docs");
+        fs::create_dir_all(host_docs.join("Private")).unwrap();
+        fs::write(host_docs.join("Private/notes.txt"), b"personal").unwrap();
+        let game_saves = host_docs.join("MyGame/Saves");
+        fs::create_dir_all(&game_saves).unwrap();
+        fs::write(game_saves.join("slot.sav"), b"save").unwrap();
+        std::os::unix::fs::symlink(&host_docs, user.join("Documents")).unwrap();
+        let paths = heronite_data::DataPaths::at(dir.path().join("data"));
+        let env = SavesEnv::new(&paths, &heronite_launch::SystemProbe);
+        let roots = GameRoots {
+            prefix: Some(prefix.to_string_lossy().into_owned()),
+            install: None,
+            userdata: None,
+            home: dir.path().join("home").to_string_lossy().into_owned(),
+            steam_app_id: None,
+            dedicated_prefix: true,
+            windows_game: true,
+        };
+        let game = SavesGame { app_name: "mygame".into(), title: "My Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let files = scan_game(&env, &game, &roots, &SavesSettings::default());
+        let rels: Vec<&str> = files.iter().map(|f| f.rel.as_str()).collect();
+        assert!(rels.iter().any(|r| r.ends_with("Documents/MyGame/Saves/slot.sav")), "{rels:?}");
+        assert!(!rels.iter().any(|r| r.contains("/Private/")), "symlinked personal folders must not be scanned: {rels:?}");
+    }
+
     #[test]
     fn public_and_programdata_scan_only_when_the_prefix_belongs_to_the_game_or_was_learned() {
         let dir = tempfile::tempdir().unwrap();
@@ -1307,6 +1362,25 @@ mod snapshot {
         let changed = changed_paths(&before, &after);
         assert_eq!(changed.len(), 1);
         assert!(changed[0].ends_with("slot2.sav"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_does_not_follow_symlinked_prefix_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("prefix");
+        let user = prefix.join("drive_c/users/steamuser");
+        fs::create_dir_all(&user).unwrap();
+        let host_docs = dir.path().join("host-docs");
+        fs::create_dir_all(&host_docs).unwrap();
+        fs::write(host_docs.join("private.txt"), b"personal").unwrap();
+        std::os::unix::fs::symlink(&host_docs, user.join("Documents")).unwrap();
+        let paths = heronite_data::DataPaths::at(dir.path().join("data"));
+        let probe = heronite_launch::SystemProbe;
+        let env = SavesEnv::new(&paths, &probe);
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let snap = capture(&env, &game, &roots(dir.path()), &SavesSettings::default());
+        assert!(!snap.files.contains_key(&host_docs.join("private.txt")), "symlinked host folders must not be observed");
     }
 
     #[test]

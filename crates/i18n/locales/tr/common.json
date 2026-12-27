@@ -239,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "{program} programını oyun klasöründen çalıştırmak için ./{program} yazın",
   "{program} is not in the game folder": "{program} oyun klasöründe değil",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "{program} oyun klasöründe değil. {full} demek istediniz mi? (./, oyun klasörünün içini belirtir)",
-  "{program} was not found: it is not installed": "{program} bulunamadı: yüklü değil"
+  "{program} was not found: it is not installed": "{program} bulunamadı: yüklü değil",
+  "Ludusavi was not found": "Ludusavi bulunamadı"
 }

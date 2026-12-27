@@ -3,7 +3,7 @@ name = "heronite-emulation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ROM scanning, emulator manager, disc ids, save states and save backups, compatible with Heronite's data files"
+description = "ROM scanning, emulator manager, disc ids, save states, behind Ludusavi and native save backups, compatible with Heronite's data files"
 
 [dependencies]
 heronite-data = { path = "../data" }
@@ -36,6 +36,18 @@ manual-tests = []
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "real_data"
+required-features = ["manual-tests"]
+
+[[test]]
+name = "real_restore"
+required-features = ["manual-tests"]
+
+[[test]]
+name = "real_windows"
+required-features = ["manual-tests"]
 
 [[test]]
 name = "real_install_sources"

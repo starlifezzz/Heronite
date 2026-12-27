@@ -239,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "要从游戏目录运行 {program}，请写 ./{program}",
   "{program} is not in the game folder": "{program} 不在游戏目录中",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "{program} 不在游戏目录中。你是指 {full} 吗？（./ 表示“游戏目录内”）",
-  "{program} was not found: it is not installed": "未找到 {program}：它尚未安装"
+  "{program} was not found: it is not installed": "未找到 {program}：它尚未安装",
+  "Ludusavi was not found": "未找到 Ludusavi"
 }

@@ -253,5 +253,6 @@
   "Bring in its Steam, Epic, GOG and other store games": "Trazer os jogos da Steam, Epic, GOG e de outras lojas",
   "Their store's app starts them, or {launcher} when it is the only way. A game you also have from its store here shows twice.": "O app da loja abre esses jogos, ou o {launcher} quando é o único jeito. Um jogo que você também tem pela loja dele aqui aparece duas vezes.",
   "Save backups, restores and a game's save folders": "Backups de saves, restaurações e pastas de save de um jogo",
-  "The game to merge into is no longer in your Collection. Look again in Settings → Connected apps.": "O jogo de destino da mesclagem não está mais na sua Coleção. Confira de novo em Configurações → Apps conectados."
+  "The game to merge into is no longer in your Collection. Look again in Settings → Connected apps.": "O jogo de destino da mesclagem não está mais na sua Coleção. Confira de novo em Configurações → Apps conectados.",
+  "Ludusavi backup failed: {error}": "Falha no backup do Ludusavi: {error}"
 }

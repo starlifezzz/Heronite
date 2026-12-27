@@ -588,5 +588,11 @@
   "Store ({store})": "Tienda ({store})",
   "This game's own entry": "La entrada propia de este juego",
   "What {store} keeps about this game in its library on this PC. It is always this game, so it cannot be unlinked; turn it off in Settings → Metadata.": "Lo que {store} guarda sobre este juego en su biblioteca de este PC. Siempre es este juego, así que no se puede desvincular; desactívalo en Ajustes → Metadatos.",
-  "Started outside Heronite": "Iniciada fuera de Heronite"
+  "Started outside Heronite": "Iniciada fuera de Heronite",
+  "Backing up saves with Ludusavi…": "Copiando guardados con Ludusavi…",
+  "Ludusavi is already backing up a save. Wait a moment and try again.": "Ludusavi ya está copiando un guardado. Espera un momento e inténtalo de nuevo.",
+  "Ludusavi save backup": "Copia de guardados con Ludusavi",
+  "Saved a Ludusavi backup for {name} in {path}.": "Copia de Ludusavi de {name} guardada en {path}.",
+  "Saved a Ludusavi backup for {name}.": "Copia de Ludusavi de {name} guardada.",
+  "Show in folder": "Mostrar en carpeta"
 }

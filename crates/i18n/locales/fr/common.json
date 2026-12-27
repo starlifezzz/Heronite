@@ -239,5 +239,6 @@
   "To run {program} from the game folder, write ./{program}": "Pour exécuter {program} depuis le dossier du jeu, saisissez ./{program}",
   "{program} is not in the game folder": "{program} ne se trouve pas dans le dossier du jeu",
   "{program} is not in the game folder. Did you mean {full}? (./ means \"inside the game folder\")": "{program} ne se trouve pas dans le dossier du jeu. Vouliez-vous dire {full} ? (./ signifie « dans le dossier du jeu »)",
-  "{program} was not found: it is not installed": "{program} est introuvable : il n’est pas installé"
+  "{program} was not found: it is not installed": "{program} est introuvable : il n’est pas installé",
+  "Ludusavi was not found": "Ludusavi est introuvable"
 }

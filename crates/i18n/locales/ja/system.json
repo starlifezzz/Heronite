@@ -253,5 +253,6 @@
   "Hidden games, ratings, favourites, recent games": "非表示のゲーム、評価、お気に入り、最近のゲーム",
   "Game saves backed up after you close a game, and the folders a game's Saves tab restores them from.": "ゲームを終了した後にバックアップされるゲームのセーブデータと、ゲームの「セーブ」タブからそれらを復元するフォルダーです。",
   "Save backup failed: {error}": "セーブデータのバックアップに失敗しました: {error}",
-  "Save backups, restores and a game's save folders": "セーブデータのバックアップ、復元、およびゲームのセーブフォルダー"
+  "Save backups, restores and a game's save folders": "セーブデータのバックアップ、復元、およびゲームのセーブフォルダー",
+  "Ludusavi backup failed: {error}": "Ludusaviのバックアップに失敗しました：{error}"
 }

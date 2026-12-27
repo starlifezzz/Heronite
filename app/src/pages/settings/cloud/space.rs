@@ -72,12 +72,19 @@ pub(super) fn measure(d: &mut SettingsPage, cx: &mut Context<SettingsPage>) {
             .background_spawn(async move {
                 let captures = s.screenshots_folder().map(Path::to_path_buf).or_else(|| data.default_screenshots());
                 let home = heronite_launch::SystemProbe.home();
-                let saves = heronite_emulation::saves::roots::backup_root(&data, &s.saves, &home);
+                let saves = match s.saves_engine {
+                    heronite_data::settings::SavesEngine::Ludusavi => {
+                        s.ludusavi.last_backup_path.as_deref().and_then(|p| Path::new(p).parent()).map(Path::to_path_buf)
+                    }
+                    heronite_data::settings::SavesEngine::Native => {
+                        Some(heronite_emulation::saves::roots::backup_root(&data, &s.saves, &home))
+                    }
+                };
                 let local = Local {
                     captures: captures.as_deref(),
                     pending_png: ScreenshotPrefs::load(&app).compress_lossless,
                     replays,
-                    saves: Some(saves.as_path()),
+                    saves: saves.as_deref(),
                     backups_kept: s.backup.keep.unwrap_or(DEFAULT_BACKUP_KEEP),
                     latest_backup: s
                         .backup

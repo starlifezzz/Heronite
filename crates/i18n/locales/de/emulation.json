@@ -335,5 +335,16 @@
   "e.g. PICO-8, Game Boy Color": "z. B. PICO-8, Game Boy Color",
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "Erscheint unter diesem Namen in deiner Bibliothek und den Kategorien. Automatische Konsolen-Metadaten passen dann eventuell nicht.",
   "System / profile": "System / Profil",
-  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Eins pro System. Argumente können {ImagePath} (die ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} und {InstallDir} verwenden."
+  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "Eins pro System. Argumente können {ImagePath} (die ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} und {InstallDir} verwenden.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Wird nach jedem Spiel dieses Emulators gesichert. Leer sichert jedes Spiel unter seinem eigenen Namen.",
+  "Each game under its own name": "Jedes Spiel unter seinem eigenen Namen",
+  "Ludusavi did not find saves for {title}": "Ludusavi hat keine Speicherstände für {title} gefunden",
+  "Ludusavi entry": "Ludusavi-Eintrag",
+  "Ludusavi entry (optional)": "Ludusavi-Eintrag (optional)",
+  "Set a Ludusavi backup folder in Collection settings": "Lege in den Sammlungseinstellungen einen Ludusavi-Backup-Ordner fest",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "Der Name eines Spiels oder eigenen Eintrags in Ludusavi, der die Spielstände aller Spiele dieses Emulators enthält. Nach dem Spielen eines davon wird dieser Eintrag gesichert. Leer lassen, um jedes Spiel unter seinem eigenen Namen zu sichern.",
+  "Your Ludusavi custom entries": "Deine eigenen Ludusavi-Einträge",
+  "Your Ludusavi custom entries:": "Deine eigenen Ludusavi-Einträge:",
+  "{binary} timed out after {seconds}s": "{binary} hat nach {seconds}s das Zeitlimit überschritten",
+  "◀ ▶ picks one for the entry.": "◀ ▶ wählt einen für den Eintrag."
 }

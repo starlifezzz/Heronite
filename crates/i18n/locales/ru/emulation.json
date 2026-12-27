@@ -335,5 +335,16 @@
   "e.g. PICO-8, Game Boy Color": "например, PICO-8, Game Boy Color",
   "Shows up under this name in your library and categories. Automatic console metadata may not match.": "Под этим названием система будет видна в библиотеке и категориях. Автоматические метаданные консоли могут не совпасть.",
   "System / profile": "Система / профиль",
-  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "По одному на систему. В аргументах можно использовать {ImagePath} (путь к ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} и {InstallDir}."
+  "One per system. Arguments may use {ImagePath} (the ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} and {InstallDir}.": "По одному на систему. В аргументах можно использовать {ImagePath} (путь к ROM), {ImageName}, {ImageNameNoExt}, {ImageDir}, {EmulatorDir}, {CorePath}, {Name} и {InstallDir}.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Копируется после выхода из любой игры этого эмулятора. Если пусто — каждая игра сохраняется под своим названием.",
+  "Each game under its own name": "Каждая игра под своим названием",
+  "Ludusavi did not find saves for {title}": "Ludusavi не нашёл сохранений для «{title}»",
+  "Ludusavi entry": "Запись в Ludusavi",
+  "Ludusavi entry (optional)": "Запись в Ludusavi (необязательно)",
+  "Set a Ludusavi backup folder in Collection settings": "Укажите папку резервных копий Ludusavi в настройках коллекции",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "Название игры или пользовательской записи в Ludusavi для всех игр этого эмулятора. Резервная копия создаётся после любой сессии. Оставьте пустым для раздельного сохранения.",
+  "Your Ludusavi custom entries": "Ваши пользовательские записи Ludusavi",
+  "Your Ludusavi custom entries:": "Ваши пользовательские записи Ludusavi:",
+  "{binary} timed out after {seconds}s": "Время ожидания {binary} истекло ({seconds} сек.)",
+  "◀ ▶ picks one for the entry.": "◀ ▶ — выбрать запись."
 }

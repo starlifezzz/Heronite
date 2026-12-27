@@ -9,6 +9,7 @@ pub mod import;
 pub mod install;
 mod iso;
 pub mod jobs;
+pub mod ludusavi;
 pub mod manager;
 pub mod names;
 pub mod pathutil;

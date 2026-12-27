@@ -149,5 +149,6 @@
   "Save backups go up after each game.": "Копии сохранений загружаются после каждой игры.",
   "Backups are off: choose a backup folder in {place}.": "Резервное копирование отключено: выберите папку в «{place}».",
   "Choose a backup folder in {place} first.": "Сначала выберите папку резервных копий в «{place}».",
-  "Choose a screenshots folder in {place} first.": "Сначала выберите папку скриншотов в «{place}»."
+  "Choose a screenshots folder in {place} first.": "Сначала выберите папку скриншотов в «{place}».",
+  "Set Ludusavi's backup folder in {place} first.": "Сначала укажите папку резервных копий Ludusavi в «{place}»."
 }

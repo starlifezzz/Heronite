@@ -149,5 +149,6 @@
   "Save backups go up after each game.": "Os backups de saves são enviados depois de cada jogo.",
   "Backups are off: choose a backup folder in {place}.": "Os backups estão desligados: escolha uma pasta de backup em {place}.",
   "Choose a backup folder in {place} first.": "Escolha antes uma pasta de backup em {place}.",
-  "Choose a screenshots folder in {place} first.": "Escolha antes uma pasta de capturas em {place}."
+  "Choose a screenshots folder in {place} first.": "Escolha antes uma pasta de capturas em {place}.",
+  "Set Ludusavi's backup folder in {place} first.": "Defina antes a pasta de backups da Ludusavi em {place}."
 }

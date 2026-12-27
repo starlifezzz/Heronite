@@ -488,6 +488,7 @@ impl SettingsPage {
             Section::ConsoleMode => console_mode::shown(self, window, cx),
             Section::Extensions => extensions::shown(self, window, cx),
             Section::Metadata => metadata::shown(self, window, cx),
+            Section::Saves => saves::State::shown(self, window, cx),
             _ => {}
         }
     }
@@ -906,11 +907,15 @@ impl SettingsPage {
                 Self::collection_section(body, self.error.clone())
             }
             Section::Saves => {
+                let show_restore = match self.settings.saves_engine {
+                    heronite_data::settings::SavesEngine::Ludusavi => !self.saves.missing(),
+                    heronite_data::settings::SavesEngine::Native => true,
+                };
                 let body = div()
                     .flex()
                     .flex_col()
                     .child(saves::render(self, window, cx))
-                    .child(div().mt(px(12.)).child(saves_restore::render(self, window, cx)))
+                    .when(show_restore, |d| d.child(div().mt(px(12.)).child(saves_restore::render(self, window, cx))))
                     .into_any_element();
                 let body = self.with_cloud_row(Upload::Saves, body, cx);
                 Self::collection_section(body, self.error.clone())

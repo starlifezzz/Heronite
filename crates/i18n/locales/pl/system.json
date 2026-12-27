@@ -253,5 +253,6 @@
   "{title}: installation finished": "{title}: instalacja zakończona",
   "{title}: update failed": "{title}: aktualizacja nie powiodła się",
   "{title}: update failed ({reason})": "{title}: aktualizacja nie powiodła się ({reason})",
-  "{title}: update finished": "{title}: aktualizacja zakończona"
+  "{title}: update finished": "{title}: aktualizacja zakończona",
+  "Ludusavi backup failed: {error}": "Tworzenie kopii Ludusavi nie powiodło się: {error}"
 }

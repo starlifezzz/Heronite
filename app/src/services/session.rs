@@ -7,10 +7,16 @@ use futures::channel::mpsc::unbounded;
 use futures::StreamExt;
 use gpui_kit::*;
 use heronite_data::hooks::Hook;
-use heronite_data::DataPaths;
+use heronite_data::{settings as data_settings, DataPaths};
+use heronite_emulation::ludusavi::{
+    backup_after_play as ludusavi_backup_after_play, notification as ludusavi_notification, periodic_backup as ludusavi_periodic_backup,
+    AfterPlay as LudusaviAfterPlay, CommandRunner, LudusaviBackupResult, LudusaviEnv, LudusaviGame,
+    PeriodicBackups as LudusaviPeriodicBackups, SystemRunner,
+};
 use heronite_emulation::saves::{
-    backup_after_play, capture_snapshot, finish_session_after, notification, periodic_backup, roots as save_roots, AfterPlay,
-    PeriodicBackups, SavesBackupResult, SavesEnv, SavesGame, SessionWatcher, Snapshot, AFTER_SESSION_GRACE,
+    backup_after_play as native_backup_after_play, capture_snapshot, finish_session_after, notification as native_notification,
+    periodic_backup as native_periodic_backup, roots as save_roots, AfterPlay as NativeAfterPlay,
+    PeriodicBackups as NativePeriodicBackups, SavesBackupResult, SavesEnv, SavesGame, SessionWatcher, Snapshot, AFTER_SESSION_GRACE,
 };
 use heronite_emulation::{remember_save_state_key, HostEnv};
 use heronite_i18n::tr;
@@ -49,7 +55,7 @@ pub struct Session {
     /// Games launched and not exited yet (`app_name`).
     running: HashSet<String>,
     /// Save backups of each running game that has them (`app_name`).
-    periodic: HashMap<String, PeriodicBackups>,
+    periodic: HashMap<String, RunningPeriodic>,
     /// Before-launch snapshot of the folders a running game can write saves
     /// into (`app_name`), from which the session's changes are learned.
     snapshots: Arc<Mutex<HashMap<String, Snapshot>>>,
@@ -58,6 +64,34 @@ pub struct Session {
     /// Per-launch cancel flags: set when the game exits so a snapshot still
     /// being taken is not stored for the next launch.
     cancelled: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+}
+
+/// The running game's identity for whichever engine backs it up.
+enum FoundPeriodic {
+    Ludusavi(LudusaviGame),
+    Native(SavesGame),
+}
+
+/// The periodic backup job of a running game, for whichever engine it uses.
+enum RunningPeriodic {
+    Ludusavi(LudusaviPeriodicBackups),
+    Native(NativePeriodicBackups),
+}
+
+impl RunningPeriodic {
+    fn cancel(&self) {
+        match self {
+            Self::Ludusavi(p) => p.cancel(),
+            Self::Native(p) => p.cancel(),
+        }
+    }
+
+    fn finish(self) {
+        match self {
+            Self::Ludusavi(p) => p.finish(),
+            Self::Native(p) => p.finish(),
+        }
+    }
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -297,11 +331,15 @@ impl Session {
             map.entry(key.clone()).or_insert_with(|| flag.clone());
         }
         let _ = std::thread::Builder::new().name("save-snapshot".into()).spawn(move || {
+            let Ok(settings) = data_settings::load(&paths) else { return };
+            if settings.saves_engine != data_settings::SavesEngine::Native {
+                return;
+            }
             let probe = SystemProbe;
             let env = SavesEnv::new(&paths, &probe);
             let game = SavesGame::of_session(&env, &info.app_name, &info.title, &info.runner);
             let roots = save_roots::game_roots(&env, &game);
-            let cfg = heronite_data::settings::load(&paths).map(|s| s.saves).unwrap_or_default();
+            let cfg = settings.saves;
             let snap = capture_snapshot(&env, &game, &roots, &cfg);
             if flag.load(Ordering::SeqCst) {
                 return;
@@ -337,7 +375,8 @@ impl Session {
         }
     }
 
-    /// Starts the save backups of a launched game while it runs, when `saves.intervalMinutes` is set.
+    /// Starts the save backups of a launched game while it runs, when the
+    /// selected engine's `intervalMinutes` is set.
     fn begin_periodic(&mut self, app_name: &str, cx: &mut Context<Self>) {
         if self.periodic.contains_key(app_name) || !heronite_platform::supported(heronite_platform::Feature::SaveBackups) {
             return;
@@ -347,51 +386,104 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let interval = match heronite_data::settings::load(&paths) {
-                        Ok(s) => s.saves.periodic_interval_for(&info.runner, &info.app_name)?,
+                    let loaded = match data_settings::load(&paths) {
+                        Ok(s) => s,
                         Err(e) => {
                             log::warn!("reading the settings for periodic save backups: {e:#}");
                             return None;
                         }
                     };
-                    let probe = SystemProbe;
-                    let env = SavesEnv::new(&paths, &probe);
-                    let game = SavesGame::of_session(&env, &info.app_name, &info.title, &info.runner);
-                    Some((interval, game, paths))
+                    match loaded.saves_engine {
+                        data_settings::SavesEngine::Ludusavi => {
+                            let interval = loaded.ludusavi.periodic_interval_for(&info.runner, &info.app_name)?;
+                            let game = LudusaviGame::of_session(&paths, &info.app_name, &info.title, &info.runner);
+                            Some((interval, FoundPeriodic::Ludusavi(game), paths))
+                        }
+                        data_settings::SavesEngine::Native => {
+                            let interval = loaded.saves.periodic_interval_for(&info.runner, &info.app_name)?;
+                            let probe = SystemProbe;
+                            let env = SavesEnv::new(&paths, &probe);
+                            let game = SavesGame::of_session(&env, &info.app_name, &info.title, &info.runner);
+                            Some((interval, FoundPeriodic::Native(game), paths))
+                        }
+                    }
                 })
                 .await;
             let Some((interval, game, paths)) = found else { return };
             let (tx, mut rx) = unbounded::<Notice>();
             let started = this.update(cx, |this, _| {
+                let key = match &game {
+                    FoundPeriodic::Ludusavi(g) => g.app_name.clone(),
+                    FoundPeriodic::Native(g) => g.app_name.clone(),
+                };
                 // The game may have ended while the settings were read.
-                if !this.running.contains(&game.app_name) || this.periodic.contains_key(&game.app_name) {
+                if !this.running.contains(&key) || this.periodic.contains_key(&key) {
                     return false;
                 }
-                let key = game.app_name.clone();
-                let mut current = interval;
-                let job = move || {
-                    let probe = SystemProbe;
-                    let env = SavesEnv::new(&paths, &probe);
-                    let tick = periodic_backup(&env, &game, current);
-                    let only_failures = heronite_data::settings::load(&paths).map(|s| s.saves.notify_only_on_failure).unwrap_or(false);
-                    if let Some(n) =
-                        tick.result.as_ref().and_then(|r| periodic_notice(r, &game.title)).filter(|n| !only_failures || n.error)
-                    {
-                        // Fails only once the Session is gone: nobody to tell.
-                        let _ = tx.unbounded_send(n);
+                match game {
+                    FoundPeriodic::Ludusavi(game) => {
+                        let mut current = interval;
+                        let job = move || {
+                            let runner = SystemRunner::default();
+                            let env = LudusaviEnv { paths: &paths, runner: &runner, probe: &SystemProbe };
+                            let tick = ludusavi_periodic_backup(&env, &game, current);
+                            let only_failures =
+                                data_settings::load(&paths).map(|s| s.ludusavi.notify_only_on_failure).unwrap_or(false);
+                            if let Some(n) = tick
+                                .result
+                                .as_ref()
+                                .and_then(|r| ludusavi_periodic_notice(r, &game.title))
+                                .filter(|n| !only_failures || n.error)
+                            {
+                                // Fails only once the Session is gone: nobody to tell.
+                                let _ = tx.unbounded_send(n);
+                            }
+                            current = tick.next.unwrap_or(current);
+                            tick.next
+                        };
+                        match LudusaviPeriodicBackups::start(&key, interval, job) {
+                            Ok(p) => {
+                                log::info!("Ludusavi save backups every {} min while {key} runs", interval.as_secs() / 60);
+                                this.periodic.insert(key, RunningPeriodic::Ludusavi(p));
+                                true
+                            }
+                            Err(e) => {
+                                log::error!("starting the periodic Ludusavi save backups of {key}: {e}");
+                                false
+                            }
+                        }
                     }
-                    current = tick.next.unwrap_or(current);
-                    tick.next
-                };
-                match PeriodicBackups::start(&key, interval, job) {
-                    Ok(p) => {
-                        log::info!("save backups every {} min while {key} runs", interval.as_secs() / 60);
-                        this.periodic.insert(key, p);
-                        true
-                    }
-                    Err(e) => {
-                        log::error!("starting the periodic save backups of {key}: {e}");
-                        false
+                    FoundPeriodic::Native(game) => {
+                        let mut current = interval;
+                        let job = move || {
+                            let probe = SystemProbe;
+                            let env = SavesEnv::new(&paths, &probe);
+                            let tick = native_periodic_backup(&env, &game, current);
+                            let only_failures =
+                                data_settings::load(&paths).map(|s| s.saves.notify_only_on_failure).unwrap_or(false);
+                            if let Some(n) = tick
+                                .result
+                                .as_ref()
+                                .and_then(|r| periodic_notice(r, &game.title))
+                                .filter(|n| !only_failures || n.error)
+                            {
+                                // Fails only once the Session is gone: nobody to tell.
+                                let _ = tx.unbounded_send(n);
+                            }
+                            current = tick.next.unwrap_or(current);
+                            tick.next
+                        };
+                        match NativePeriodicBackups::start(&key, interval, job) {
+                            Ok(p) => {
+                                log::info!("native save backups every {} min while {key} runs", interval.as_secs() / 60);
+                                this.periodic.insert(key, RunningPeriodic::Native(p));
+                                true
+                            }
+                            Err(e) => {
+                                log::error!("starting the periodic native save backups of {key}: {e}");
+                                false
+                            }
+                        }
                     }
                 }
             });
@@ -413,7 +505,7 @@ impl Session {
         app_name: &str,
         elapsed: Duration,
         recorded: bool,
-        periodic: Option<PeriodicBackups>,
+        periodic: Option<RunningPeriodic>,
         before_snapshot: Option<Snapshot>,
         watcher: Option<SessionWatcher>,
         cx: &mut Context<Self>,
@@ -517,8 +609,67 @@ pub struct Notice {
 }
 
 pub fn after_play(paths: &DataPaths, info: &SessionInfo, elapsed: Duration, probe: &dyn Probe) -> Option<Notice> {
+    let engine = match data_settings::load(paths) {
+        Ok(s) => s.saves_engine,
+        Err(e) => {
+            log::warn!("reading the settings after the game: {e:#}");
+            return None;
+        }
+    };
+    match engine {
+        data_settings::SavesEngine::Ludusavi => {
+            let runner = SystemRunner::default();
+            after_play_ludusavi(paths, info, elapsed, &runner, probe)
+        }
+        data_settings::SavesEngine::Native => after_play_native(paths, info, elapsed, probe),
+    }
+}
+
+fn after_play_ludusavi(
+    paths: &DataPaths,
+    info: &SessionInfo,
+    elapsed: Duration,
+    runner: &dyn CommandRunner,
+    probe: &dyn Probe,
+) -> Option<Notice> {
     // A setting restored from Linux does not run it where it is off.
-    let (auto_backup, only_failures) = match heronite_data::settings::load(paths) {
+    let (ludusavi, only_failures) = match data_settings::load(paths) {
+        Ok(s) => (
+            s.ludusavi.auto_backup_for(&info.runner, &info.app_name)
+                && heronite_platform::supported(heronite_platform::Feature::SaveBackups),
+            s.ludusavi.notify_only_on_failure,
+        ),
+        Err(e) => {
+            log::warn!("reading the settings after the game: {e:#}");
+            (false, false)
+        }
+    };
+    if info.is_emulator {
+        let rom = info.rom.clone().or_else(|| info.selected_rom.clone());
+        let started = SystemTime::now().checked_sub(elapsed).unwrap_or_else(SystemTime::now);
+        if let Err(e) = remember_save_state_key(paths, &HostEnv::system(), &info.app_name, rom.as_deref(), started) {
+            log::warn!("remembering save state key: {e:#}");
+        }
+    }
+    if !ludusavi {
+        return None;
+    }
+    let env = LudusaviEnv { paths, runner, probe };
+    let result = ludusavi_backup_after_play(
+        &env,
+        &LudusaviAfterPlay {
+            app_name: info.app_name.clone(),
+            title: info.title.clone(),
+            runner: info.runner.clone(),
+            elapsed_seconds: elapsed.as_secs(),
+        },
+    )?;
+    ludusavi_backup_notice(&result, &info.title).filter(|n| !only_failures || n.error)
+}
+
+fn after_play_native(paths: &DataPaths, info: &SessionInfo, elapsed: Duration, probe: &dyn Probe) -> Option<Notice> {
+    // A setting restored from Linux does not run it where it is off.
+    let (auto_backup, only_failures) = match data_settings::load(paths) {
         Ok(s) => (
             s.saves.auto_backup_for(&info.runner, &info.app_name) && heronite_platform::supported(heronite_platform::Feature::SaveBackups),
             s.saves.notify_only_on_failure,
@@ -539,9 +690,9 @@ pub fn after_play(paths: &DataPaths, info: &SessionInfo, elapsed: Duration, prob
         return None;
     }
     let env = SavesEnv::new(paths, probe);
-    let result = backup_after_play(
+    let result = native_backup_after_play(
         &env,
-        &AfterPlay {
+        &NativeAfterPlay {
             app_name: info.app_name.clone(),
             title: info.title.clone(),
             runner: info.runner.clone(),
@@ -551,9 +702,29 @@ pub fn after_play(paths: &DataPaths, info: &SessionInfo, elapsed: Duration, prob
     backup_notice(&result, &info.title).filter(|n| !only_failures || n.error)
 }
 
+fn ludusavi_backup_notice(result: &LudusaviBackupResult, title: &str) -> Option<Notice> {
+    if let Some((t, body)) = ludusavi_notification(result, title) {
+        return Some(Notice { title: t, text: body, error: false, desktop: true });
+    }
+    result.error.as_ref().map(|e| Notice {
+        title: "Ludusavi".into(),
+        text: tr!("Ludusavi backup failed: {error}", error = e),
+        error: true,
+        desktop: false,
+    })
+}
+
+fn ludusavi_periodic_notice(result: &LudusaviBackupResult, title: &str) -> Option<Notice> {
+    if result.ran {
+        let name = result.game_name.as_deref().unwrap_or(title);
+        return Some(Notice { title: "Ludusavi".into(), text: tr!("Backed up {name} while playing", name), error: false, desktop: false });
+    }
+    ludusavi_backup_notice(result, title)
+}
+
 /// Saved backups are announced on the desktop; problems show in the Collection (and on the desktop only when it has no window).
 pub fn backup_notice(result: &SavesBackupResult, title: &str) -> Option<Notice> {
-    if let Some((t, body)) = notification(result, title) {
+    if let Some((t, body)) = native_notification(result, title) {
         return Some(Notice { title: t, text: body, error: false, desktop: true });
     }
     result.error.as_ref().map(|e| Notice {
@@ -624,7 +795,7 @@ mod tests {
         std::fs::write(home.join("hades.sav"), b"save").unwrap();
         let backups = home.join("backups").to_string_lossy().replace('\\', "/");
         format!(
-            r#"{{"saves":{{"mode":"{mode}","backupPath":"{backups}","gamePaths":{{"sideload:hades":{{"paths":[{{"root":"home","path":"hades.sav"}}]}}}},"autoBackupOn":["sideload:hades"],"notifyOnlyOnFailure":{notify_only_on_failure}{extra}}}}}"#,
+            r#"{{"savesEngine":"native","saves":{{"mode":"{mode}","backupPath":"{backups}","gamePaths":{{"sideload:hades":{{"paths":[{{"root":"home","path":"hades.sav"}}]}}}},"autoBackupOn":["sideload:hades"],"notifyOnlyOnFailure":{notify_only_on_failure}{extra}}}}}"#,
         )
     }
 

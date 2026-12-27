@@ -335,5 +335,16 @@
   "{n} non-Glob parser skipped": "Pominięto parsery inne niż Glob: {n}",
   "{n} non-Glob parsers skipped": "Pominięto parsery inne niż Glob: {n}",
   "{prefix}  (saves and settings inside it will be lost)": "{prefix}  (zapisy i ustawienia z tego prefiksu zostaną utracone)",
-  "{problem}: its games cannot start until it is fixed.": "{problem}: dopóki problem nie zostanie naprawiony, powiązanych gier nie da się uruchomić."
+  "{problem}: its games cannot start until it is fixed.": "{problem}: dopóki problem nie zostanie naprawiony, powiązanych gier nie da się uruchomić.",
+  "Backed up after playing any game of this emulator. Empty backs up each game under its own name.": "Po zakończeniu gry w tym emulatorze Heronite tworzy kopię zapisów ze wskazanego wpisu Ludusavi. Jeśli pozostawisz pole puste, zapisy każdej gry będą kopiowane pod jej własną nazwą.",
+  "Each game under its own name": "Każda gra pod własną nazwą",
+  "Ludusavi did not find saves for {title}": "Ludusavi nie znalazł zapisów gry {title}",
+  "Ludusavi entry": "Wpis Ludusavi",
+  "Ludusavi entry (optional)": "Wpis Ludusavi (opcjonalnie)",
+  "Set a Ludusavi backup folder in Collection settings": "Ustaw folder kopii zapasowej Ludusavi w ustawieniach Kolekcji",
+  "The name of a game or custom entry in Ludusavi that holds the saves of every game this emulator runs. After playing any of them, that entry is backed up. Leave empty to back up each game under its own name.": "Nazwa gry lub niestandardowego wpisu w Ludusavi obejmującego zapisy gier uruchamianych przez ten emulator. Gdy skończysz grać w dowolną z tych gier, Heronite utworzy kopię zapisów ze wskazanego wpisu. Jeśli pozostawisz pole puste, zapisy każdej gry będą kopiowane pod jej własną nazwą.",
+  "Your Ludusavi custom entries": "Twoje własne wpisy Ludusavi",
+  "Your Ludusavi custom entries:": "Twoje własne wpisy Ludusavi:",
+  "{binary} timed out after {seconds}s": "Przekroczono limit czasu dla {binary} po {seconds}s",
+  "◀ ▶ picks one for the entry.": "◀ ▶ wybiera jeden z nich dla wpisu."
 }

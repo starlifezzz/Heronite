@@ -2422,5 +2422,13 @@
       "Usunąć „{name}” i jego wartości w {n} grach?",
       "Usunąć „{name}” i jego wartości w {n} gry?"
     ]
+  },
+  "{n} backup": {
+    "{n} backups": [
+      "{n} kopia zapasowa",
+      "{n} kopie zapasowe",
+      "{n} kopii zapasowych",
+      "{n} kopii zapasowej"
+    ]
   }
 }

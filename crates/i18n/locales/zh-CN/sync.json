@@ -149,5 +149,6 @@
   "Save backups go up after each game.": "存档备份会在每次游戏后上传。",
   "Backups are off: choose a backup folder in {place}.": "备份已关闭：请在“{place}”中选择备份文件夹。",
   "Choose a backup folder in {place} first.": "请先在“{place}”中选择备份文件夹。",
-  "Choose a screenshots folder in {place} first.": "请先在“{place}”中选择截图文件夹。"
+  "Choose a screenshots folder in {place} first.": "请先在“{place}”中选择截图文件夹。",
+  "Set Ludusavi's backup folder in {place} first.": "请先在“{place}”中设置 Ludusavi 的备份文件夹。"
 }
