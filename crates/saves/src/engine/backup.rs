@@ -205,11 +205,13 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
         Ok(m) => m,
         Err(e) => {
             let _ = manifest::remove_dir_all_if_exists(&dir);
+            let _ = fs::remove_dir(&game_dir);
             return Err(e);
         }
     };
     if manifest.files.is_empty() {
         let _ = manifest::remove_dir_all_if_exists(&dir);
+        let _ = fs::remove_dir(&game_dir);
         return Ok(SavesBackupResult { skipped_reason: Some("no-saves".into()), ..Default::default() });
     }
 
@@ -272,7 +274,7 @@ pub fn unchanged_from_previous(previous: Option<&(PathBuf, Manifest)>, files: &[
     let mut seen = 0usize;
     for f in files {
         if manifest::stored_rel(&f.root, &f.rel).is_none() {
-            continue;
+            return false;
         }
         seen += 1;
         let Some((old_size, old_mtime, old_sha)) = old.get(&(f.root.clone(), f.rel.clone())) else {
@@ -330,9 +332,11 @@ pub fn write_backup(
         locked: false,
     };
     let fingerprints = previous.map(previous_fingerprints);
+    let mut failed: Vec<String> = Vec::new();
     for f in files {
         let Some(rel) = manifest::stored_rel(&f.root, &f.rel) else {
-            log::warn!("skipping unsafe save path {}:{}", f.root, f.rel);
+            log::warn!("refusing unsafe save path {}:{}", f.root, f.rel);
+            failed.push(format!("{}:{} (unsafe path)", f.root, f.rel));
             continue;
         };
         let dst = dir.join(&rel);
@@ -345,8 +349,13 @@ pub fn write_backup(
                 return None;
             }
             let prev_rel = manifest::stored_rel(&f.root, &f.rel)?;
-            manifest::copy_file_atomic(&prev_dir.join(prev_rel), &dst).ok()?;
-            Some((now.0, (*sha).to_owned(), now.1))
+            let (copied, copied_sha, _) = manifest::copy_file_hashing(&prev_dir.join(prev_rel), &dst).ok()?;
+            if copied == *size && copied_sha == *sha {
+                return Some((now.0, copied_sha, now.1));
+            }
+            log::warn!("previous backup copy of {} does not match its manifest; copying the save again", f.path.display());
+            let _ = fs::remove_file(&dst);
+            None
         })();
         let copied = match reused {
             Some(v) => Ok(v),
@@ -357,10 +366,14 @@ pub fn write_backup(
                 manifest.files.push(ManifestFile { root: f.root.clone(), rel: f.rel.clone(), size, mtime_ns, sha256 })
             }
             Err(e) => {
-                log::warn!("saving {}: skipping unreadable file {}: {e}", game.title, f.path.display());
+                log::warn!("saving {}: could not copy {}: {e}", game.title, f.path.display());
                 let _ = fs::remove_file(&dst);
+                failed.push(format!("{}: {e}", f.path.display()));
             }
         }
+    }
+    if !failed.is_empty() {
+        anyhow::bail!("{} of {} save file(s) could not be backed up: {}", failed.len(), files.len(), failed.join("; "));
     }
     if !manifest.files.is_empty() {
         manifest::write_manifest(dir, &manifest)?;
@@ -417,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_file_reuses_previous_hash_and_change_rehashes() {
+    fn unchanged_file_reuses_verified_previous_copy_and_change_rehashes() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("save.sav");
         fs::write(&src, b"hello").unwrap();
@@ -446,6 +459,27 @@ mod tests {
         let m3 = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev2)).unwrap();
         assert_ne!(m1.files[0].sha256, m3.files[0].sha256);
         assert_eq!(m3.files[0].sha256, manifest::sha256_bytes(b"world"));
+    }
+
+    #[test]
+    fn a_corrupted_previous_backup_copy_is_not_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("save.sav");
+        fs::write(&src, b"hello").unwrap();
+        let roots = roots(dir.path());
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let b1 = dir.path().join("b1");
+        fs::create_dir_all(&b1).unwrap();
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap();
+        // The stored copy is corrupted while the manifest still carries its hash.
+        fs::write(b1.join("home/save.sav"), b"bad").unwrap();
+
+        let b2 = dir.path().join("b2");
+        fs::create_dir_all(&b2).unwrap();
+        let prev = (b1, m1.clone());
+        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev)).unwrap();
+        assert_eq!(fs::read(b2.join("home/save.sav")).unwrap(), b"hello");
+        assert_eq!(m2.files[0].sha256, m1.files[0].sha256);
     }
 
     #[test]
@@ -480,6 +514,11 @@ mod tests {
         let prev = (b1.clone(), m1.clone());
 
         assert!(unchanged_from_previous(Some(&prev), &[scanned(&src)]));
+
+        // An unsafe path is never treated as already backed up.
+        let mut unsafe_scanned = scanned(&src);
+        unsafe_scanned.rel = "../escape.sav".into();
+        assert!(!unchanged_from_previous(Some(&prev), &[unsafe_scanned]));
 
         // Touched but same bytes: still unchanged.
         std::thread::sleep(Duration::from_millis(10));
@@ -540,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn write_backup_skips_unsafe_paths_and_unreadable_files() {
+    fn write_backup_refuses_unsafe_paths_and_unreadable_files() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("save.sav");
         fs::write(&src, b"save").unwrap();
@@ -549,23 +588,21 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let mut unsafe_file = scanned(&src);
         unsafe_file.rel = "../escape.sav".into();
-        let mut missing_file = scanned(&missing);
-        missing_file.rel = "missing.sav".into();
-        let out = dir.path().join("out");
-        fs::create_dir_all(&out).unwrap();
 
-        let manifest = write_backup(&out, &game, &roots, &[unsafe_file, missing_file], "manual", None).unwrap();
-        assert!(manifest.files.is_empty());
-        assert!(!out.join("manifest.json").exists(), "an empty backup gets no manifest");
+        let out = dir.path().join("out-unsafe");
+        fs::create_dir_all(&out).unwrap();
+        let err = write_backup(&out, &game, &roots, &[unsafe_file], "manual", None).unwrap_err();
+        assert!(err.to_string().contains("unsafe path"), "{err}");
+        assert!(!out.join("manifest.json").exists(), "a refused backup gets no manifest");
         assert!(!out.parent().unwrap().join("escape.sav").exists());
 
         let mut missing_file = scanned(&missing);
         missing_file.rel = "missing.sav".into();
-        let ok = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None).unwrap();
-        assert_eq!(ok.files.len(), 1);
-        assert_eq!(ok.files[0].rel, "save.sav");
-        assert_eq!(ok.total_bytes(), 4);
-        assert!(out.join("home/save.sav").is_file());
-        assert!(!out.join("home/missing.sav").exists());
+        let out = dir.path().join("out-partial");
+        fs::create_dir_all(&out).unwrap();
+        let err = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None).unwrap_err();
+        assert!(err.to_string().contains("missing.sav"), "{err}");
+        assert!(err.to_string().contains("1 of 2"), "{err}");
+        assert!(!out.join("manifest.json").exists(), "an incomplete backup gets no manifest");
     }
 }

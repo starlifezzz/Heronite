@@ -279,25 +279,55 @@ pub fn plan_restore(host: &dyn SavesHost, game: &SavesGame, entry: &BackupEntry)
     }
 }
 
+fn verify_stored_file(src: &Path, tmp: &Path, expected_size: u64, expected_sha256: &str) -> io::Result<()> {
+    let (size, sha256, _) = manifest::copy_file_hashing(src, tmp)?;
+    if size != expected_size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the backup file has {size} bytes but the manifest records {expected_size}"),
+        ));
+    }
+    if !expected_sha256.is_empty() && sha256 != expected_sha256 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the backup file does not match the checksum in its manifest"));
+    }
+    Ok(())
+}
+
+fn extract_verified_legacy_file(backup: &legacy::LegacyBackup, file: &legacy::LegacyFile, tmp: &Path) -> io::Result<()> {
+    legacy::extract_to(backup, file, tmp)?;
+    let size = fs::metadata(tmp)?.len();
+    if size != file.size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the backup file has {size} bytes but the mapping records {}", file.size),
+        ));
+    }
+    if !file.hash.is_empty() {
+        let sha1 = crate::util::sha1::sha1_file(tmp)?;
+        if !sha1.eq_ignore_ascii_case(&file.hash) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the backup file does not match the checksum in its mapping"));
+        }
+    }
+    Ok(())
+}
+
 fn write_planned(f: &PlannedFile) -> io::Result<()> {
     let dst = &f.target;
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
-    match &f.source {
-        SourceRef::Stored(src) => manifest::copy_file_atomic(src, dst),
-        SourceRef::Legacy { backup, file } => {
-            let tmp = crate::util::fs::temp_sibling(dst);
-            let res = (|| {
-                legacy::extract_to(backup, file, &tmp)?;
-                crate::util::fs::replace_file(&tmp, dst)
-            })();
-            if res.is_err() {
-                let _ = fs::remove_file(&tmp);
-            }
-            res
+    let tmp = crate::util::fs::temp_sibling(dst);
+    let written = (|| {
+        match &f.source {
+            SourceRef::Stored(src) => verify_stored_file(src, &tmp, f.size, &f.sha256)?,
+            SourceRef::Legacy { backup, file } => extract_verified_legacy_file(backup, file, &tmp)?,
         }
+        crate::util::fs::replace_file(&tmp, dst)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
+    written
 }
 
 /// Why a restore could not run.
@@ -765,6 +795,113 @@ mod tests {
         assert_eq!(undone, 2);
         assert_eq!(fs::read(home.join("good.sav")).unwrap(), b"old-good");
         assert_eq!(fs::read(home.join("broken.sav")).unwrap(), b"keep-me");
+    }
+
+    fn no_temp_files(dir: &Path) -> bool {
+        fs::read_dir(dir).unwrap().filter_map(Result::ok).all(|e| !e.file_name().to_string_lossy().contains(".tmp-"))
+    }
+
+    #[test]
+    fn apply_restore_refuses_corrupt_or_truncated_backup_files_without_overwriting_targets() {
+        let _serial = in_flight_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup");
+        let home = dir.path().join("home");
+        let undo_root = dir.path().join("undo");
+        fs::create_dir_all(backup.join("home")).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("save.sav"), b"old-valid").unwrap();
+        let mf = Manifest { format: manifest::FORMAT, files: vec![mfile("home", "save.sav", b"new-bytes")], ..Default::default() };
+        let target = RestoreTarget { home: Some(home.clone()), ..Default::default() };
+        let plan = plan_from_manifest(&mf, &backup, &entry(BackupFormat::Own, "b1", &backup), &target);
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].status, RestoreStatus::Replaced);
+
+        // Truncated stored file: the size does not match the manifest.
+        fs::write(backup.join("home/save.sav"), b"new").unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 0);
+        assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+        assert!(outcome.failed[0].1.contains("bytes"), "{:?}", outcome.failed);
+        assert_eq!(fs::read(home.join("save.sav")).unwrap(), b"old-valid");
+        assert!(no_temp_files(&home));
+
+        // Same size, different bytes: the checksum does not match.
+        fs::write(backup.join("home/save.sav"), b"new-bytez").unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 0);
+        assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+        assert!(outcome.failed[0].1.contains("checksum"), "{:?}", outcome.failed);
+        assert_eq!(fs::read(home.join("save.sav")).unwrap(), b"old-valid");
+        assert!(no_temp_files(&home));
+
+        // The intact file is restored once it matches the manifest again.
+        fs::write(backup.join("home/save.sav"), b"new-bytes").unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 1);
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(fs::read(home.join("save.sav")).unwrap(), b"new-bytes");
+    }
+
+    #[test]
+    fn apply_restore_verifies_old_ludusavi_backups_before_overwriting_targets() {
+        let _serial = in_flight_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("prefix");
+        let game_dir = dir.path().join("legacy");
+        let undo_root = dir.path().join("undo");
+        let target_dir = prefix.join("drive_c/users/steamuser/Documents/Game");
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::write(target_dir.join("slot.sav"), b"old-valid").unwrap();
+        let stored_rel = "home/old/.wine/drive_c/users/olduser/Documents/Game/slot.sav";
+        let stored = game_dir.join("drive-0").join(stored_rel);
+        fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        let good = b"new-save-bytes";
+        fs::write(&stored, good).unwrap();
+        let backup = legacy::LegacyBackup {
+            game_dir: game_dir.clone(),
+            game_name: "Game".into(),
+            name: ".".into(),
+            when: "2026-01-01T00:00:00Z".into(),
+            os: None,
+            drives: vec![("drive-0".into(), String::new())],
+            files: vec![legacy::LegacyFile {
+                original: "/home/old/.wine/drive_c/users/olduser/Documents/Game/slot.sav".into(),
+                size: good.len() as u64,
+                hash: crate::util::sha1::sha1_hex(good),
+            }],
+        };
+        let target = RestoreTarget { prefix: Some(prefix), user: Some("steamuser".into()), ..Default::default() };
+        let entry = entry(BackupFormat::LegacyLudusavi, ".", &game_dir);
+        let plan = plan_from_legacy(&backup, &entry, &target);
+        assert_eq!(plan.files.len(), 1, "{:?}", plan.unresolved);
+        assert_eq!(plan.files[0].target, target_dir.join("slot.sav"));
+
+        // Same-size corruption: the SHA-1 recorded in mapping.yaml does not match.
+        let mut corrupt = good.to_vec();
+        corrupt[0] = b'x';
+        fs::write(&stored, &corrupt).unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 0);
+        assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+        assert!(outcome.failed[0].1.contains("checksum"), "{:?}", outcome.failed);
+        assert_eq!(fs::read(target_dir.join("slot.sav")).unwrap(), b"old-valid");
+        assert!(no_temp_files(&target_dir));
+
+        // Truncated backup: the recorded size does not match.
+        fs::write(&stored, &good[..good.len() - 1]).unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 0);
+        assert_eq!(outcome.failed.len(), 1, "{:?}", outcome.failed);
+        assert!(outcome.failed[0].1.contains("bytes"), "{:?}", outcome.failed);
+        assert_eq!(fs::read(target_dir.join("slot.sav")).unwrap(), b"old-valid");
+
+        // The intact backup restores as before.
+        fs::write(&stored, good).unwrap();
+        let outcome = apply_restore(&plan, &undo_root, "deadcell").unwrap();
+        assert_eq!(outcome.written, 1);
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(fs::read(target_dir.join("slot.sav")).unwrap(), good);
     }
 
     #[test]

@@ -274,6 +274,44 @@ mod backup {
         assert_eq!(fs::read(paths.collection_settings()).unwrap(), b"{ not json");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_incomplete_backup_reports_failure_and_leaves_no_backup_folder() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, probe) = prepare_home_game(dir.path());
+        let good = dir.path().join("home/saves/good.sav");
+        let bad = dir.path().join("home/saves/bad.sav");
+        fs::write(&good, b"good").unwrap();
+        fs::write(&bad, b"bad").unwrap();
+        fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).unwrap();
+        let env = SavesEnv::new(&paths, &probe);
+        let game = simple_game();
+
+        let r = backup_for_game(&env, &game, BackupReason::Manual);
+        let _ = fs::set_permissions(&bad, fs::Permissions::from_mode(0o644));
+        assert!(!r.ran, "{r:?}");
+        assert_eq!(r.skipped_reason, None, "{r:?}");
+        assert!(r.backup_path.is_none(), "{r:?}");
+        let error = r.error.expect("an incomplete backup must report an error");
+        assert!(error.contains("bad.sav"), "{error}");
+
+        let backups = dir.path().join("backups");
+        let leftovers: Vec<PathBuf> = fs::read_dir(&backups)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().filter_map(Result::ok))
+            .map(|e| e.path())
+            .collect();
+        assert!(leftovers.is_empty(), "an incomplete backup folder must be removed: {leftovers:?}");
+        let recorded = settings::load(&paths).unwrap().saves;
+        assert_eq!(recorded.last_error, Some(error));
+        assert_eq!(recorded.last_backup_path, None, "a failed attempt keeps no success record");
+    }
+
     #[test]
     fn after_play_skips_short_sessions_and_runs_an_automatic_backup_otherwise() {
         let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
