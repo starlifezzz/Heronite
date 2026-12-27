@@ -207,7 +207,7 @@ fn scan_wine_shell_folders(game: &SavesGame, roots: &GameRoots, out: &mut Found)
     let standard = prefix.join("drive_c").join("users").join(&user);
     let tokens = super::scan::game_tokens(game);
     for (_, dir) in wine::known_folders(prefix, &user) {
-        if !dir.is_dir() || dir.starts_with(&standard) {
+        if !roots::is_real_dir(&dir) || dir.starts_with(&standard) {
             continue;
         }
         let Some((root, rel)) = map_host_path(&dir, roots) else { continue };

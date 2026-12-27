@@ -177,8 +177,7 @@ pub fn game_roots(host: &dyn SavesHost, game: &SavesGame) -> GameRoots {
         if let Some(raw) = host.configured_wine_prefix(&game.app_name) {
             if let Some(p) = wine_prefix_for(&raw, host) {
                 let shared = host.shared_wine_prefixes(&home);
-                let norm = |s: &str| s.trim_end_matches(['/', '\\']).to_string();
-                let is_shared = shared.iter().any(|s| norm(s) == norm(&p));
+                let is_shared = shared.iter().any(|s| paths_same(Path::new(s), Path::new(&p)));
                 roots.dedicated_prefix = !is_shared;
                 roots.prefix = Some(p);
             }
@@ -257,7 +256,6 @@ pub fn wine_user(prefix: &Path, login: Option<&str>) -> Option<String> {
     users.into_iter().next()
 }
 
-#[allow(dead_code)]
 pub fn paths_same(a: &Path, b: &Path) -> bool {
     if cfg!(windows) {
         let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
@@ -266,6 +264,24 @@ pub fn paths_same(a: &Path, b: &Path) -> bool {
         let norm = |p: &Path| p.to_string_lossy().trim_end_matches('/').to_string();
         norm(a) == norm(b)
     }
+}
+
+/// Whether `path` itself is an existing directory, not a symlink to one.
+pub(crate) fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).map(|m| m.file_type().is_dir()).unwrap_or(false)
+}
+
+/// Whether `base/rel` is an existing directory reached without traversing a
+/// symlink component.
+pub(crate) fn real_subdir(base: &Path, rel: &str) -> bool {
+    let mut cur = base.to_path_buf();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        cur.push(part);
+        if !is_real_dir(&cur) {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

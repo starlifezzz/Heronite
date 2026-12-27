@@ -32,21 +32,24 @@ fn watch_dirs(roots: &GameRoots) -> Vec<PathBuf> {
             let user_dir = prefix.join("drive_c").join("users").join(&user);
             for cand in super::scan::PREFIX_USER_DIRS {
                 let dir = user_dir.join(cand);
-                if dir.is_dir() {
+                let rel = format!("drive_c/users/{user}/{cand}");
+                if roots::real_subdir(prefix, &rel) {
                     dirs.push(dir);
                 }
             }
             let standard = user_dir.clone();
             for (_, dir) in super::wine::known_folders(prefix, &user) {
-                if dir.is_dir() && !dir.starts_with(&standard) {
+                if roots::is_real_dir(&dir) && !dir.starts_with(&standard) {
                     dirs.push(dir);
                 }
             }
         }
         // Shared prefix folders are watched during the session too: a write
         // there while this game runs is attributed to it.
-        for (_, dir) in roots::prefix_shared_dirs(prefix) {
-            dirs.push(dir);
+        for (rel, dir) in roots::prefix_shared_dirs(prefix) {
+            if roots::real_subdir(prefix, rel) {
+                dirs.push(dir);
+            }
         }
     }
     if let Some(install) = roots.install.as_deref().map(Path::new) {
@@ -218,6 +221,28 @@ mod tests {
         sorted.sort();
         assert_eq!(dirs, sorted, "watch_dirs output must be sorted");
         assert_eq!(dirs.len(), 6, "found folders are deduplicated: {dirs:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watch_dirs_skips_symlinked_prefix_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("prefix");
+        let user = prefix.join("drive_c/users/steamuser");
+        fs::create_dir_all(&user).unwrap();
+        let host_docs = dir.path().join("host-docs");
+        fs::create_dir_all(&host_docs).unwrap();
+        std::os::unix::fs::symlink(&host_docs, user.join("Documents")).unwrap();
+        let roots = GameRoots {
+            prefix: Some(prefix.to_string_lossy().into_owned()),
+            install: None,
+            userdata: None,
+            home: dir.path().join("home").to_string_lossy().into_owned(),
+            steam_app_id: None,
+            dedicated_prefix: true,
+            windows_game: true,
+        };
+        assert!(watch_dirs(&roots).is_empty(), "symlinked host folders must not be watched");
     }
 
     #[test]

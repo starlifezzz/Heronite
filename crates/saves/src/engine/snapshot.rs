@@ -208,21 +208,23 @@ pub fn capture(_host: &dyn SavesHost, _game: &SavesGame, roots: &GameRoots, _cfg
             if let Some(user) = roots::wine_user(prefix, None) {
                 let user_dir = drive_c.join("users").join(&user);
                 for cand in super::scan::PREFIX_USER_DIRS {
-                    let dir = user_dir.join(cand);
-                    if dir.is_dir() {
-                        record_dir(&mut snap, &dir, 0, &mut budget);
+                    let rel = format!("drive_c/users/{user}/{cand}");
+                    if roots::real_subdir(prefix, &rel) {
+                        record_dir(&mut snap, &user_dir.join(cand), 0, &mut budget);
                     }
                 }
                 // Redirected Wine folders (`Shell Folders` pointing elsewhere).
                 let standard = user_dir;
                 for (_, dir) in wine::known_folders(prefix, &user) {
-                    if dir.is_dir() && !dir.starts_with(&standard) {
+                    if roots::is_real_dir(&dir) && !dir.starts_with(&standard) {
                         record_dir(&mut snap, &dir, 0, &mut budget);
                     }
                 }
             }
-            for (_, dir) in roots::prefix_shared_dirs(prefix) {
-                record_dir(&mut snap, &dir, 0, &mut budget);
+            for (rel, dir) in roots::prefix_shared_dirs(prefix) {
+                if roots::real_subdir(prefix, rel) {
+                    record_dir(&mut snap, &dir, 0, &mut budget);
+                }
             }
         } else {
             // Shared prefix: every game writes somewhere under drive_c; the
@@ -232,7 +234,7 @@ pub fn capture(_host: &dyn SavesHost, _game: &SavesGame, roots: &GameRoots, _cfg
             }
             if let Some(user) = roots::wine_user(prefix, None) {
                 for (_, dir) in wine::known_folders(prefix, &user) {
-                    if dir.is_dir() && !dir.starts_with(&drive_c) {
+                    if roots::is_real_dir(&dir) && !dir.starts_with(&drive_c) {
                         record_dir(&mut snap, &dir, 0, &mut budget);
                     }
                 }

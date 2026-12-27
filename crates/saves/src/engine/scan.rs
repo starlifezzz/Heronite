@@ -644,7 +644,7 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
                 if !dir.is_dir() {
                     continue;
                 }
-                if roots.dedicated_prefix {
+                if roots.dedicated_prefix && roots::real_subdir(pbase, &rel) {
                     walk_dir("prefix", &dir, &rel, &mut out, SaveSource::Heuristic);
                 } else if !tokens.is_empty() {
                     walk_matching("prefix", &dir, &rel, &tokens, 0, &mut out, SaveSource::Heuristic);
@@ -678,7 +678,11 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
         // writer is attributed to the running game).
         if roots.dedicated_prefix {
             for (rel, dir) in roots::prefix_shared_dirs(pbase) {
-                walk_dir("prefix", &dir, rel, &mut out, SaveSource::Heuristic);
+                if roots::real_subdir(pbase, rel) {
+                    walk_dir("prefix", &dir, rel, &mut out, SaveSource::Heuristic);
+                } else if !tokens.is_empty() {
+                    walk_matching("prefix", &dir, rel, &tokens, 0, &mut out, SaveSource::Heuristic);
+                }
             }
         }
     }
