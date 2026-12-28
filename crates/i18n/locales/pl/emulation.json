@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "Twoje własne wpisy Ludusavi",
   "Your Ludusavi custom entries:": "Twoje własne wpisy Ludusavi:",
   "{binary} timed out after {seconds}s": "Przekroczono limit czasu dla {binary} po {seconds}s",
-  "◀ ▶ picks one for the entry.": "◀ ▶ wybiera jeden z nich dla wpisu."
+  "◀ ▶ picks one for the entry.": "◀ ▶ wybiera jeden z nich dla wpisu.",
+  "{n} file could not be copied": "{n} pliku nie udało się skopiować",
+  "{n} files could not be copied": "{n} plików nie udało się skopiować"
 }

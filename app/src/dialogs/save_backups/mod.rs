@@ -48,17 +48,25 @@ fn describe(result: &SavesBackupResult, title: &str) -> BackupOutcome {
             });
         }
     }
-    match result.backup_path.as_deref().filter(|p| !p.is_empty()) {
-        Some(path) => BackupOutcome::Done { message: tr!("Saved a backup for {name} in {path}.", name = title, path = path) },
-        None => BackupOutcome::Done { message: tr!("Saved a backup for {name}.", name = title) },
-    }
+    let message = match result.backup_path.as_deref().filter(|p| !p.is_empty()) {
+        Some(path) => tr!("Saved a backup for {name} in {path}.", name = title, path = path),
+        None => tr!("Saved a backup for {name}.", name = title),
+    };
+    let message = if result.warnings.is_empty() {
+        message
+    } else {
+        let missing = heronite_i18n::trn!(result.warnings.len(), "{n} file could not be copied", "{n} files could not be copied");
+        format!("{message} · {missing}")
+    };
+    BackupOutcome::Done { message }
 }
 
 /// What the tab knows once loaded.
 pub(crate) struct Loaded {
     target: RestoreTarget,
     backups: Vec<BackupEntry>,
-    undo: Option<undo::UndoRecord>,
+    /// Undo copies of earlier restores of this game, newest first.
+    undo: Vec<undo::UndoRecord>,
 }
 
 impl Loaded {
@@ -376,7 +384,7 @@ impl SaveBackupsView {
             move |env| -> Result<Loaded, String> {
                 let target = target_for_game(env, &game);
                 let backups = list_backups(env, &game);
-                let undo = undo::latest(&env.paths.save_restore_undo(), &game.app_name);
+                let undo = undo::list(&env.paths.save_restore_undo(), &game.app_name);
                 Ok(Loaded { target, backups, undo })
             },
             |v, result, cx| {
@@ -483,6 +491,7 @@ impl SaveBackupsView {
         }
         let Stage::Plan(preview) = std::mem::replace(&mut self.stage, Stage::Restoring) else { return };
         let plan = preview.plan.clone();
+        let game = self.game.clone();
         let app_name = self.game.app_name.clone();
         let steam = self.steam_app_id.clone();
         self.notice = None;
@@ -493,12 +502,12 @@ impl SaveBackupsView {
                 if steam.as_deref().is_some_and(steam_game_running) {
                     return Err(tr!("Close the game before restoring a save.").to_string());
                 }
-                apply_restore(&plan, &env.paths.save_restore_undo(), &app_name)
+                apply_restore(env, &game, &plan, &env.paths.save_restore_undo(), &app_name)
             },
             move |v, result, _| match result {
                 Ok(outcome) => {
-                    if let (Some(record), Load::Ready(l)) = (&outcome.undo, &mut v.load) {
-                        l.undo = Some(record.clone());
+                    if let Load::Ready(l) = &mut v.load {
+                        l.undo = undo::list(&v.paths.save_restore_undo(), &v.game.app_name);
                     }
                     v.stage = Stage::Done(outcome);
                 }
@@ -507,11 +516,14 @@ impl SaveBackupsView {
                     v.notice = Some((e, true));
                     // A restore stopped part-way keeps its undo copy: back to
                     // the list, where Undo is.
-                    let latest = undo::latest(&v.paths.save_restore_undo(), &v.game.app_name);
-                    let mut kept = false;
+                    let before = match &v.load {
+                        Load::Ready(l) => l.undo.first().map(|r| r.dir.clone()),
+                        _ => None,
+                    };
+                    let fresh = undo::list(&v.paths.save_restore_undo(), &v.game.app_name);
+                    let kept = fresh.first().map(|r| r.dir.clone()) != before;
                     if let Load::Ready(l) = &mut v.load {
-                        kept = latest.as_ref().map(|r| &r.dir) != l.undo.as_ref().map(|r| &r.dir);
-                        l.undo = latest;
+                        l.undo = fresh;
                     }
                     v.stage = if kept { Stage::List } else { Stage::Plan(preview) };
                 }
@@ -522,7 +534,12 @@ impl SaveBackupsView {
 
     /// Puts back what the last restore replaced.
     pub(crate) fn undo_last(&mut self, cx: &mut Context<Self>) {
-        let Some(record) = self.loaded().and_then(|l| l.undo.clone()) else { return };
+        let Some(record) = self.loaded().and_then(|l| l.undo.first().cloned()) else { return };
+        self.undo_record(record, cx);
+    }
+
+    /// Puts back what one restore replaced.
+    pub(crate) fn undo_record(&mut self, record: undo::UndoRecord, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -551,7 +568,7 @@ impl SaveBackupsView {
                     Err(e) => (e, true),
                 });
                 if let Load::Ready(l) = &mut v.load {
-                    l.undo = undo::latest(&v.paths.save_restore_undo(), &v.game.app_name);
+                    l.undo = undo::list(&v.paths.save_restore_undo(), &v.game.app_name);
                 }
                 if matches!(v.stage, Stage::Done(_)) {
                     v.stage = Stage::List;
@@ -898,6 +915,12 @@ mod tests {
         let expected = heronite_i18n::tr!("Saved a backup for {name}.", name = "Game");
         assert_eq!(outcome_text(&no_path, "Game"), ("done", expected));
 
+        let partial =
+            SavesBackupResult { ran: true, backup_path: Some("/b/1".into()), warnings: vec!["/x: denied".into()], ..Default::default() };
+        let saved = heronite_i18n::tr!("Saved a backup for {name} in {path}.", name = "Game", path = "/b/1");
+        let missing = heronite_i18n::trn!(1, "{n} file could not be copied", "{n} files could not be copied");
+        assert_eq!(outcome_text(&partial, "Game"), ("done", format!("{saved} · {missing}")));
+
         let silent = SavesBackupResult::default();
         let expected = heronite_i18n::tr!("Saved a backup for {name}.", name = "Game");
         assert_eq!(outcome_text(&silent, "Game"), ("done", expected), "no skip reason and no path still says done");
@@ -942,7 +965,7 @@ mod tests {
         assert!(!unit.is(&other_when));
 
         let key2 = BackupKey::of(&b2);
-        let mut loaded = Loaded { target: RestoreTarget::default(), backups: vec![b1, b2], undo: None };
+        let mut loaded = Loaded { target: RestoreTarget::default(), backups: vec![b1, b2], undo: Vec::new() };
         assert_eq!(loaded.find(&key2).map(|b| b.id.as_str()), Some("b2"));
         assert!(loaded.find(&unit).is_some());
         assert!(loaded.find(&BackupKey::of(&entry("b3", "/saves/3", "2026-03-01"))).is_none());

@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "Ludusavi özel girdileriniz",
   "Your Ludusavi custom entries:": "Ludusavi özel girdileriniz:",
   "{binary} timed out after {seconds}s": "{binary}, {seconds} saniye sonra zaman aşımına uğradı",
-  "◀ ▶ picks one for the entry.": "Bu öğede seçim yapmak için ◀ ▶ tuşlarını kullanın."
+  "◀ ▶ picks one for the entry.": "Bu öğede seçim yapmak için ◀ ▶ tuşlarını kullanın.",
+  "{n} file could not be copied": "{n} dosya kopyalanamadı",
+  "{n} files could not be copied": "{n} dosya kopyalanamadı"
 }

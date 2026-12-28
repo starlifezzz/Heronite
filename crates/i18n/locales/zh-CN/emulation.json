@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "你的 Ludusavi 自定义条目",
   "Your Ludusavi custom entries:": "你的 Ludusavi 自定义条目：",
   "{binary} timed out after {seconds}s": "{binary} 在 {seconds} 秒后超时",
-  "◀ ▶ picks one for the entry.": "◀ ▶ 为该条目选择一个。"
+  "◀ ▶ picks one for the entry.": "◀ ▶ 为该条目选择一个。",
+  "{n} file could not be copied": "{n} 个文件无法复制",
+  "{n} files could not be copied": "{n} 个文件无法复制"
 }

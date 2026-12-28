@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "Ludusaviのカスタムエントリ",
   "Your Ludusavi custom entries:": "Ludusaviのカスタムエントリ：",
   "{binary} timed out after {seconds}s": "{binary}が{seconds}秒でタイムアウトしました",
-  "◀ ▶ picks one for the entry.": "◀ ▶ で1つ選択します。"
+  "◀ ▶ picks one for the entry.": "◀ ▶ で1つ選択します。",
+  "{n} file could not be copied": "{n} 個のファイルをコピーできませんでした",
+  "{n} files could not be copied": "{n} 個のファイルをコピーできませんでした"
 }

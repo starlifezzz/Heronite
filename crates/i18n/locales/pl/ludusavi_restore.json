@@ -14,6 +14,8 @@
   "Game folder: {file}": "Folder gry: {file}",
   "Game saves": "Zapisy gier",
   "Last restore: {when}. A copy of what it replaced is kept.": "Ostatnie przywracanie: {when}. Zachowano kopię zastąpionych danych.",
+  "Restore from {when}. A copy of what it replaced is kept.": "Przywracanie z {when}. Zachowano kopię zastąpionych danych.",
+  "The files it replaced were saved as a backup.": "Zastąpione pliki zapisano jako kopię zapasową.",
   "Lock": "Zablokuj",
   "Locked backups are never removed": "Zablokowane kopie nie są nigdy usuwane",
   "Look again": "Sprawdź ponownie",

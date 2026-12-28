@@ -40,6 +40,9 @@ pub(super) fn backup_line(b: &BackupEntry) -> (String, String) {
     if b.read_only() {
         facts.push(tr!("Old format \u{b7} read-only").into());
     }
+    if b.mode == "pre-restore" {
+        facts.push(tr!("Before a restore").into());
+    }
     facts.push(human_size(b.bytes));
     if b.locked {
         facts.push(tr!("locked").into());
@@ -369,24 +372,35 @@ impl SaveBackupsView {
             ));
         }
 
-        let undo = l.undo.as_ref().map(|u| {
-            card_box().mt(px(12.)).py(px(10.)).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(icon(Icon::History, px(16.), theme::text_muted()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .text_color(theme::text_primary())
-                            .child(tr!("Last restore: {when}. A copy of what it replaced is kept.", when = format_time(&u.created_at))),
-                    )
-                    .child(action_button("sb-undo", ButtonKind::Glass, tr!("Undo"), !busy, cx.listener(|v, _, _, cx| v.undo_last(cx)))),
-            )
-        });
+        let mut undo_cards = div().flex().flex_col().gap(px(6.));
+        for (i, u) in l.undo.iter().enumerate() {
+            let when = format_time(&u.created_at);
+            let line: SharedString = if i == 0 {
+                tr!("Last restore: {when}. A copy of what it replaced is kept.", when = when).into()
+            } else {
+                tr!("Restore from {when}. A copy of what it replaced is kept.", when = when).into()
+            };
+            let id: SharedString = if i == 0 { "sb-undo".into() } else { format!("sb-undo-{i}").into() };
+            let record = u.clone();
+            undo_cards = undo_cards.child(
+                card_box().mt(px(12.)).py(px(10.)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(icon(Icon::History, px(16.), theme::text_muted()))
+                        .child(div().flex_1().min_w_0().text_size(px(13.)).text_color(theme::text_primary()).child(line))
+                        .child(action_button(
+                            id,
+                            ButtonKind::Glass,
+                            tr!("Undo"),
+                            !busy,
+                            cx.listener(move |v, _, _, cx| v.undo_record(record.clone(), cx)),
+                        )),
+                ),
+            );
+        }
+        let undo = (!l.undo.is_empty()).then_some(undo_cards);
 
         let view = cx.entity().downgrade();
         let auto_items: Vec<(Option<bool>, &'static str)> = AUTO_BACKUP_CHOICES.iter().map(|c| (*c, auto_backup_label(*c))).collect();
@@ -636,8 +650,11 @@ impl SaveBackupsView {
         if outcome.unchanged > 0 {
             lines.push(trn!(outcome.unchanged, "{n} was already the same.", "{n} were already the same."));
         }
+        if outcome.pre_restore.is_some() {
+            lines.push(tr!("The files it replaced were saved as a backup.").into());
+        }
         let failed = outcome.failed.clone();
-        let can_undo = outcome.undo.is_some() && !self.busy();
+        let can_undo = !self.busy() && self.loaded().is_some_and(|l| !l.undo.is_empty());
         let mut card = card_box().py(px(12.)).gap(px(6.));
         for line in lines {
             card = card.child(div().text_size(px(14.)).text_color(theme::text_primary()).child(line));

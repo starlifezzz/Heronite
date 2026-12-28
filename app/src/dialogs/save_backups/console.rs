@@ -87,13 +87,16 @@ impl SaveBackupsView {
                         .icon(Icon::Save)
                         .enabled(!busy),
                 );
-                if let Some(u) = &l.undo {
-                    rows.push(
-                        Row::action("sb-undo", tr!("Undo the last restore"))
-                            .icon(Icon::History)
-                            .enabled(!busy)
-                            .desc(tr!("Last restore: {when}. A copy of what it replaced is kept.", when = format_time(&u.created_at))),
-                    );
+                for (i, u) in l.undo.iter().enumerate() {
+                    let when = format_time(&u.created_at);
+                    let desc = if i == 0 {
+                        tr!("Last restore: {when}. A copy of what it replaced is kept.", when = when)
+                    } else {
+                        tr!("Restore from {when}. A copy of what it replaced is kept.", when = when)
+                    };
+                    let id = if i == 0 { "sb-undo".to_string() } else { format!("sb-undo-{i}") };
+                    let label = if i == 0 { tr!("Undo the last restore") } else { tr!("Undo") };
+                    rows.push(Row::action(id, label).icon(Icon::History).enabled(!busy).desc(desc));
                 }
                 rows.push(Row::action("sb-refresh", tr!("Refresh")).icon(Icon::Refresh).enabled(!busy));
             }
@@ -131,7 +134,7 @@ impl SaveBackupsView {
                 for (i, (path, error)) in outcome.failed.iter().enumerate() {
                     rows.push(Row::info(SharedString::from(format!("sb-fail-{i}")), short_path(path, &l.target), error.clone()).danger());
                 }
-                rows.push(Row::action("sb-undo", tr!("Undo")).icon(Icon::History).enabled(outcome.undo.is_some() && !busy));
+                rows.push(Row::action("sb-undo", tr!("Undo")).icon(Icon::History).enabled(!l.undo.is_empty() && !busy));
                 rows.push(Row::action("sb-back", tr!("Done")).icon(Icon::Check));
             }
         }
@@ -242,13 +245,19 @@ impl SaveBackupsView {
                 id => {
                     // The row number is read against the rows just built, then
                     // the backup is kept by key.
-                    let key = id
-                        .strip_prefix("sb-b-")
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .and_then(|i| self.loaded()?.backups.get(i).map(BackupKey::of));
-                    if let Some(key) = key {
-                        self.pick_backup(key.clone(), cx);
-                        self.console_open_backup(Some(key));
+                    if let Some(record) =
+                        id.strip_prefix("sb-undo-").and_then(|n| n.parse::<usize>().ok()).and_then(|i| self.loaded()?.undo.get(i).cloned())
+                    {
+                        self.undo_record(record, cx);
+                    } else {
+                        let key = id
+                            .strip_prefix("sb-b-")
+                            .and_then(|n| n.parse::<usize>().ok())
+                            .and_then(|i| self.loaded()?.backups.get(i).map(BackupKey::of));
+                        if let Some(key) = key {
+                            self.pick_backup(key.clone(), cx);
+                            self.console_open_backup(Some(key));
+                        }
                     }
                 }
             },

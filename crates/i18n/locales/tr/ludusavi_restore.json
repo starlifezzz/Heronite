@@ -12,6 +12,8 @@
   "Game folder: {file}": "Oyun klasörü: {file}",
   "Game saves": "Oyun kayıtları",
   "Last restore: {when}. A copy of what it replaced is kept.": "Son geri yükleme: {when}. Üzerine yazılanların bir kopyası saklanır.",
+  "Restore from {when}. A copy of what it replaced is kept.": "Geri yükleme: {when}. Üzerine yazılanların bir kopyası saklanır.",
+  "The files it replaced were saved as a backup.": "Üzerine yazılan dosyalar yedek olarak kaydedildi.",
   "Lock": "Kilitle",
   "Locked backups are never removed": "Kilitli yedekler hiçbir zaman kaldırılmaz",
   "Look again": "Tekrar bak",

@@ -16,6 +16,8 @@
   "saves|On for this game, whatever {place} says.": "このゲームではオン({place} の設定にかかわらず)。",
   "saves|Off for this game, whatever {place} says.": "このゲームではオフ({place} の設定にかかわらず)。",
   "Last restore: {when}. A copy of what it replaced is kept.": "最終復元: {when}。置き換えられたファイルのコピーが保持されます。",
+  "Restore from {when}. A copy of what it replaced is kept.": "復元: {when}。置き換えられたファイルのコピーが保持されます。",
+  "The files it replaced were saved as a backup.": "置き換えられたファイルはバックアップとして保存されました。",
   "Lock": "ロック",
   "Locked backups are never removed": "ロックされたバックアップは削除されません",
   "Look again": "再検索",

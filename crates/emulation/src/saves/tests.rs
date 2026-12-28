@@ -7,8 +7,8 @@ mod backup {
     use std::time::Duration;
 
     use crate::saves::notification;
-    use crate::saves::SavesEnv;
     use crate::saves::BACKUP_IN_FLIGHT_LOCK;
+    use crate::saves::{list_backups, set_locked, SavesEnv};
     use crate::settings_ext::{
         set_saves_auto_backup, set_saves_auto_backup_override, set_saves_game_paths, set_saves_settings, SavesSettingsPatch,
     };
@@ -276,7 +276,7 @@ mod backup {
 
     #[cfg(unix)]
     #[test]
-    fn an_incomplete_backup_reports_failure_and_leaves_no_backup_folder() {
+    fn a_partial_backup_keeps_the_good_files_and_reports_the_rest() {
         use std::os::unix::fs::PermissionsExt;
 
         let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -292,24 +292,70 @@ mod backup {
 
         let r = backup_for_game(&env, &game, BackupReason::Manual);
         let _ = fs::set_permissions(&bad, fs::Permissions::from_mode(0o644));
-        assert!(!r.ran, "{r:?}");
+        assert!(r.ran, "the readable file is kept: {r:?}");
         assert_eq!(r.skipped_reason, None, "{r:?}");
-        assert!(r.backup_path.is_none(), "{r:?}");
-        let error = r.error.expect("an incomplete backup must report an error");
-        assert!(error.contains("bad.sav"), "{error}");
+        let path = r.backup_path.clone().expect("a partial backup keeps its folder");
+        let manifest = manifest::read_manifest(Path::new(&path)).unwrap();
+        assert_eq!(manifest.files.len(), 1);
+        assert!(manifest.files[0].rel.ends_with("good.sav"), "{:?}", manifest.files);
+        assert_eq!(r.warnings.len(), 1, "{r:?}");
+        assert!(r.warnings[0].contains("bad.sav"), "{:?}", r.warnings);
+        let recorded = settings::load(&paths).unwrap().saves;
+        assert_eq!(recorded.last_backup_path.as_deref(), Some(path.as_str()));
+        assert_eq!(recorded.last_error, None, "a partial backup is still recorded as saved");
 
-        let backups = dir.path().join("backups");
-        let leftovers: Vec<PathBuf> = fs::read_dir(&backups)
+        // When every file fails, nothing is kept and the error is recorded.
+        fs::remove_dir_all(dir.path().join("backups")).unwrap();
+        fs::set_permissions(&good, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).unwrap();
+        let r = backup_for_game(&env, &game, BackupReason::Manual);
+        let _ = fs::set_permissions(&good, fs::Permissions::from_mode(0o644));
+        let _ = fs::set_permissions(&bad, fs::Permissions::from_mode(0o644));
+        assert!(!r.ran, "{r:?}");
+        assert!(r.backup_path.is_none(), "{r:?}");
+        let error = r.error.expect("a backup where every file failed must report an error");
+        assert!(error.contains("good.sav"), "{error}");
+        let leftovers: Vec<PathBuf> = fs::read_dir(dir.path().join("backups"))
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
             .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().filter_map(Result::ok))
             .map(|e| e.path())
             .collect();
-        assert!(leftovers.is_empty(), "an incomplete backup folder must be removed: {leftovers:?}");
+        assert!(leftovers.is_empty(), "a failed backup folder must be removed: {leftovers:?}");
         let recorded = settings::load(&paths).unwrap().saves;
         assert_eq!(recorded.last_error, Some(error));
-        assert_eq!(recorded.last_backup_path, None, "a failed attempt keeps no success record");
+        assert_eq!(recorded.last_backup_path.as_deref(), Some(path.as_str()), "a failed attempt keeps the old success record");
+    }
+
+    #[test]
+    fn retention_prunes_old_backups_but_not_locked_ones() {
+        let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, probe) = prepare_home_game(dir.path());
+        set_saves_settings(&paths, &SavesSettingsPatch { keep_backups: Some(2), ..Default::default() }).unwrap();
+        let save = dir.path().join("home/saves/good.sav");
+        let env = SavesEnv::new(&paths, &probe);
+        let game = simple_game();
+
+        let mut made: Vec<PathBuf> = Vec::new();
+        for i in 1..=4 {
+            fs::write(&save, format!("save {i}")).unwrap();
+            let r = backup_for_game(&env, &game, BackupReason::Manual);
+            assert!(r.ran, "{r:?}");
+            made.push(PathBuf::from(r.backup_path.unwrap()));
+            if i == 1 {
+                // Lock the first backup: it must survive every later prune
+                // and take no slot of the limit.
+                let entry = list_backups(&env, &game).into_iter().find(|b| b.path == made[0]).expect("backup 1 is listed");
+                set_locked(&entry, true).unwrap();
+            }
+        }
+        assert!(made[0].is_dir(), "the locked backup is never pruned");
+        assert!(!made[1].is_dir(), "the oldest unlocked backup beyond the limit is removed");
+        assert!(made[2].is_dir());
+        assert!(made[3].is_dir());
+        assert_eq!(list_backups(&env, &game).len(), 3);
     }
 
     #[test]
@@ -1527,6 +1573,66 @@ mod restore {
         fs::create_dir_all(&backup).unwrap();
         let err = plan_restore(&env, &game, &entry(BackupFormat::Own, "b1", &backup)).unwrap_err();
         assert!(err.contains("manifest"), "{err}");
+    }
+
+    #[test]
+    fn apply_restore_saves_a_restorable_pre_restore_backup() {
+        use crate::saves::{apply_restore, list_backups, BACKUP_IN_FLIGHT_LOCK};
+        use crate::settings_ext::{set_saves_game_paths, set_saves_settings, SavesSettingsPatch};
+        use heronite_data::models::SavesPath;
+        use heronite_data::DataPaths;
+        use heronite_launch::probe::FakeProbe;
+        use heronite_saves::engine::backup::{backup_for_game, BackupReason};
+        use heronite_saves::engine::manifest;
+        use heronite_saves::engine::restore::RestoreStatus;
+
+        let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join("saves")).unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        let probe = FakeProbe::new(&home.to_string_lossy());
+        set_saves_game_paths(
+            &paths,
+            "sideload",
+            "g",
+            &[SavesPath { root: "home".into(), path: "saves".into(), extra: Default::default() }],
+        )
+        .unwrap();
+        set_saves_settings(
+            &paths,
+            &SavesSettingsPatch { backup_path: Some(dir.path().join("backups").to_string_lossy().into_owned()), ..Default::default() },
+        )
+        .unwrap();
+        let save = home.join("saves/save.sav");
+        fs::write(&save, b"from-backup").unwrap();
+        let env = SavesEnv::new(&paths, &probe);
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let first = backup_for_game(&env, &game, BackupReason::Manual);
+        assert!(first.ran, "{first:?}");
+        let entry = list_backups(&env, &game).into_iter().next().expect("a backup");
+        fs::write(&save, b"changed-on-disk").unwrap();
+
+        let plan = plan_restore(&env, &game, &entry).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].status, RestoreStatus::Replaced);
+        let outcome = apply_restore(&env, &game, &plan, &paths.save_restore_undo(), "g").unwrap();
+        assert_eq!(outcome.written, 1, "{outcome:?}");
+        assert_eq!(fs::read(&save).unwrap(), b"from-backup");
+        let pre_path = std::path::PathBuf::from(outcome.pre_restore.expect("pre-restore backup"));
+        assert_eq!(manifest::read_manifest(&pre_path).unwrap().mode, "pre-restore");
+        assert_eq!(fs::read(pre_path.join("home/saves/save.sav")).unwrap(), b"changed-on-disk");
+
+        // It is listed as a backup of the game and puts the disk back as it
+        // was before the restore.
+        let listed = list_backups(&env, &game);
+        let pre = listed.iter().find(|b| b.mode == "pre-restore").expect("pre-restore backup listed");
+        assert_eq!(pre.path, pre_path);
+        let pre_plan = plan_restore(&env, &game, pre).unwrap();
+        assert_eq!(pre_plan.files.len(), 1);
+        let back = apply_restore(&env, &game, &pre_plan, &paths.save_restore_undo(), "g").unwrap();
+        assert_eq!(back.written, 1, "{back:?}");
+        assert_eq!(fs::read(&save).unwrap(), b"changed-on-disk");
     }
 }
 

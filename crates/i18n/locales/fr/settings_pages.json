@@ -648,5 +648,9 @@
   "Use Ludusavi's own settings": "Utiliser les paramètres propres à Ludusavi",
   "Use installed Ludusavi settings": "Utiliser les paramètres du Ludusavi installé",
   "When enabled, Heronite backs up the game save with Ludusavi after you close a game. Right-click a Collection card to back up that game now.": "Lorsque cette option est activée, Heronite copie les sauvegardes du jeu avec Ludusavi après sa fermeture. Faites un clic droit sur une carte de la Collection pour sauvegarder ce jeu maintenant.",
-  "Zip compression": "Compression zip"
+  "Zip compression": "Compression zip",
+  "Backups kept per game": "Sauvegardes conservées par jeu",
+  "Unlimited": "Illimité",
+  "Keep last {n} backups": "Conserver les {n} dernières sauvegardes",
+  "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit.": "Les sauvegardes plus anciennes au-delà de cette limite sont supprimées après une nouvelle sauvegarde. Les sauvegardes verrouillées ne sont jamais supprimées et ne comptent pas dans la limite."
 }

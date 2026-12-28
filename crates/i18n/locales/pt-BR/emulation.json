@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "Suas entradas personalizadas do Ludusavi",
   "Your Ludusavi custom entries:": "Suas entradas personalizadas do Ludusavi:",
   "{binary} timed out after {seconds}s": "{binary} expirou após {seconds}s",
-  "◀ ▶ picks one for the entry.": "◀ ▶ escolhe uma para a entrada."
+  "◀ ▶ picks one for the entry.": "◀ ▶ escolhe uma para a entrada.",
+  "{n} file could not be copied": "{n} arquivo não pôde ser copiado",
+  "{n} files could not be copied": "{n} arquivos não puderam ser copiados"
 }

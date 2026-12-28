@@ -37,6 +37,17 @@ fn interval_label(minutes: Option<u32>) -> String {
     }
 }
 
+/// Backups kept per game (`0` = keep every backup).
+const KEEP_BACKUPS: [u32; 5] = [0, 5, 10, 20, 50];
+
+fn keep_label(keep: u32) -> SharedString {
+    if keep == 0 {
+        tr!("Unlimited").into()
+    } else {
+        tr!("Keep last {n} backups", n = keep).into()
+    }
+}
+
 fn engine_label(e: SavesEngine) -> SharedString {
     match e {
         SavesEngine::Ludusavi => tr!("Ludusavi").into(),
@@ -62,6 +73,7 @@ pub struct State {
     format_open: bool,
     compression_open: bool,
     interval_open: bool,
+    keep_open: bool,
 }
 
 impl State {
@@ -98,6 +110,7 @@ impl State {
             format_open: false,
             compression_open: false,
             interval_open: crate::env::flag("HERONITE_DEBUG_SAVES_INTERVAL_OPEN"),
+            keep_open: false,
         }
     }
 
@@ -452,6 +465,10 @@ fn render_ludusavi(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<
 const LUDUSAVI_INTERVAL_HELP: &str = n_!("Starts with the next game you launch. Ludusavi copies the save files as they are at that moment: a game saving during the copy can leave a mixed backup, so the backup after the game closes is the one to trust. Nothing is restored on its own.");
 const NATIVE_INTERVAL_HELP: &str = n_!("Starts with the next game you launch. A game saving during the copy can leave a mixed backup, so the backup after the game closes is the one to trust. Nothing is restored on its own.");
 
+const KEEP_BACKUPS_HELP: &str = n_!(
+    "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit."
+);
+
 fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<SettingsPage>) -> AnyElement {
     let l = d.settings.saves.clone();
     let mode = l.mode();
@@ -528,6 +545,28 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
         ))
         .child(help_text(tr(NATIVE_INTERVAL_HELP)));
 
+    let keep = card_box()
+        .py(px(12.))
+        .gap(px(8.))
+        .child(select_field(
+            "saves-keep-backups",
+            Some(tr!("Backups kept per game")),
+            keep_label(l.keep_backups),
+            false,
+            d.saves.keep_open,
+            KEEP_BACKUPS.iter().map(|n| (keep_label(*n), *n == l.keep_backups)).collect(),
+            cx,
+            |d: &mut SettingsPage, _, cx| {
+                d.saves.keep_open = !d.saves.keep_open;
+                cx.notify();
+            },
+            |d: &mut SettingsPage, i, _, cx| {
+                d.saves.keep_open = false;
+                save(d, SavesSettingsPatch { keep_backups: Some(KEEP_BACKUPS[i]), ..Default::default() }, cx);
+            },
+        ))
+        .child(help_text(tr(KEEP_BACKUPS_HELP)));
+
     let mut last = match &l.last_backup_at {
         Some(at) => tr!("Last save backup: {when}", when = format_time(at)),
         None => tr!("Last save backup: Never").to_string(),
@@ -551,6 +590,7 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
         .child(card_box().py(px(12.)).gap(px(8.)).child(modes))
         .child(div().mt(px(10.)).child(card([notify.into_any_element(), folder.into_any_element(), realtime.into_any_element()])))
         .child(div().mt(px(10.)).child(interval))
+        .child(div().mt(px(10.)).child(keep))
         .child(div().mt(px(12.)).mx(px(6.)).child(meta_text(last)))
         .children(l.last_error.clone().map(|e| {
             div()
@@ -656,6 +696,13 @@ fn console_rows_native(d: &SettingsPage) -> Vec<crate::console::list::Row> {
         )
         .enabled(l.any_auto_backup())
         .desc(tr(NATIVE_INTERVAL_HELP)),
+        Row::choice(
+            "sv-keep-backups",
+            tr!("Backups kept per game"),
+            KEEP_BACKUPS.iter().map(|n| keep_label(*n)).collect(),
+            KEEP_BACKUPS.iter().position(|n| *n == l.keep_backups).unwrap_or(0),
+        )
+        .desc(tr(KEEP_BACKUPS_HELP)),
         Row::text("sv-folder", tr!("Backup folder"), folder).icon(Icon::FolderOpen),
     ];
     if let Some(e) = &l.last_error {
@@ -764,6 +811,11 @@ fn console_apply_native(
         Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "sv-interval" => {
             if let Some((m, _)) = INTERVALS.get(*index) {
                 save(d, SavesSettingsPatch { interval_minutes: Some(*m), ..Default::default() }, cx);
+            }
+        }
+        Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "sv-keep-backups" => {
+            if let Some(n) = KEEP_BACKUPS.get(*index) {
+                save(d, SavesSettingsPatch { keep_backups: Some(*n), ..Default::default() }, cx);
             }
         }
         Outcome::Activate(id) if id.as_ref() == "sv-folder" => {

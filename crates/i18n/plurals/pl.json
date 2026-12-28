@@ -2430,5 +2430,13 @@
       "{n} kopii zapasowych",
       "{n} kopii zapasowej"
     ]
+  },
+  "{n} file could not be copied": {
+    "{n} files could not be copied": [
+      "{n} pliku nie udało się skopiować",
+      "{n} plików nie udało się skopiować",
+      "{n} plików nie udało się skopiować",
+      "{n} pliku nie udało się skopiować"
+    ]
   }
 }

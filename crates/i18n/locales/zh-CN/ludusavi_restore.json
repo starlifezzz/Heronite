@@ -12,6 +12,8 @@
   "Game folder: {file}": "游戏文件夹：{file}",
   "Game saves": "游戏存档",
   "Last restore: {when}. A copy of what it replaced is kept.": "上次还原：{when}。被替换的内容保留了副本。",
+  "Restore from {when}. A copy of what it replaced is kept.": "还原 {when} 的备份。被替换的内容保留了副本。",
+  "The files it replaced were saved as a backup.": "被替换的文件已保存为备份。",
   "Lock": "锁定",
   "Locked backups are never removed": "已锁定的备份永不被移除",
   "Look again": "重新查找",

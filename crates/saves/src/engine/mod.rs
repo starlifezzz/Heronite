@@ -13,6 +13,7 @@ pub mod manifest;
 pub mod periodic;
 pub mod precise;
 pub mod restore;
+pub mod retention;
 pub mod roots;
 pub mod scan;
 pub mod snapshot;

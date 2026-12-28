@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use heronite_i18n::tr;
+use heronite_saves::host::SavesHost;
 
+use super::{SavesEnv, SavesGame};
 pub use heronite_saves::engine::restore::{
     plan_restore, target_for_game, undo, wine_user, PlannedFile, RestoreError, RestoreOutcome, RestorePlan, RestoreStatus, RestoreTarget,
 };
@@ -41,9 +43,20 @@ fn steam_game_running_in(proc_dir: &Path, app_id: &str) -> bool {
 }
 
 /// Restores the selected files of `plan`, mapping engine errors to the UI's
-/// messages.
-pub fn apply_restore(plan: &RestorePlan, undo_root: &Path, app_name: &str) -> Result<RestoreOutcome, String> {
-    heronite_saves::engine::restore::apply_restore(plan, undo_root, app_name).map_err(|e| match e {
+/// messages. The files it replaces are saved first as a `pre-restore`
+/// backup in the game's backup folder.
+pub fn apply_restore(
+    env: &SavesEnv,
+    game: &SavesGame,
+    plan: &RestorePlan,
+    undo_root: &Path,
+    app_name: &str,
+) -> Result<RestoreOutcome, String> {
+    let cfg = env.load_saves_settings().unwrap_or_default();
+    let home = env.home();
+    let backup_root = heronite_saves::engine::roots::backup_root(&env.data_root(), &cfg, &home);
+    let game_dir = backup_root.join(heronite_saves::engine::manifest::game_folder(&game.title, &game.app_name));
+    heronite_saves::engine::restore::apply_restore(plan, undo_root, app_name, Some(&game_dir)).map_err(|e| match e {
         RestoreError::Busy => tr!("A backup is already being made.").to_string(),
         RestoreError::NoFiles => tr!("Choose at least one file to restore.").to_string(),
         RestoreError::Message(m) => m,

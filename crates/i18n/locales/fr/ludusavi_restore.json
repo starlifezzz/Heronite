@@ -12,6 +12,8 @@
   "Game folder: {file}": "Dossier du jeu : {file}",
   "Game saves": "Sauvegardes de jeux",
   "Last restore: {when}. A copy of what it replaced is kept.": "Dernière restauration : {when}. Une copie des éléments remplacés est conservée.",
+  "Restore from {when}. A copy of what it replaced is kept.": "Restauration du {when}. Une copie des éléments remplacés est conservée.",
+  "The files it replaced were saved as a backup.": "Les fichiers remplacés ont été enregistrés dans une sauvegarde.",
   "Lock": "Verrouiller",
   "Locked backups are never removed": "Les copies de sauvegarde verrouillées ne sont jamais supprimées",
   "Look again": "Rechercher à nouveau",

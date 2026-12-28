@@ -12,6 +12,8 @@
   "Game folder: {file}": "Папка игры: {file}",
   "Game saves": "Сохранения игр",
   "Last restore: {when}. A copy of what it replaced is kept.": "Последнее восстановление: {when}. Резервная копия заменённых файлов сохранена.",
+  "Restore from {when}. A copy of what it replaced is kept.": "Восстановление из {when}. Резервная копия заменённых файлов сохранена.",
+  "The files it replaced were saved as a backup.": "Заменённые файлы сохранены как резервная копия.",
   "Lock": "Заблокировать",
   "Locked backups are never removed": "Заблокированные копии никогда не удаляются",
   "Look again": "Проверить снова",

@@ -11,6 +11,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{self, Manifest, ManifestFile};
+use super::retention;
 use super::roots::{self, GameRoots};
 use super::scan;
 use crate::config::SavesMode;
@@ -85,6 +86,10 @@ pub struct SavesBackupResult {
     pub bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Save files that could not be copied while the rest of the backup
+    /// succeeded (`path: error` lines); empty when every file was saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -124,7 +129,7 @@ fn record_error(host: &dyn SavesHost, error: &str) {
     }
 }
 
-fn used_roots(roots: &GameRoots) -> indexmap::IndexMap<String, String> {
+pub(crate) fn used_roots(roots: &GameRoots) -> indexmap::IndexMap<String, String> {
     let mut map = indexmap::IndexMap::new();
     if let Some(p) = &roots.prefix {
         map.insert("prefix".into(), p.clone());
@@ -188,6 +193,7 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
 
     let backup_root = roots::backup_root(&host.data_root(), &cfg, &home);
     let game_dir = backup_root.join(manifest::game_folder(&game.title, &game.app_name));
+    retention::remove_incomplete_backups(&game_dir);
     let mode = reason.mode_str();
     // A file with the same path, size and mtime as in the newest earlier
     // backup is taken as unchanged: its sha256 is reused instead of hashing it.
@@ -201,8 +207,8 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     fs::create_dir_all(&dir)?;
 
     let written = write_backup(&dir, game, &roots, &files, mode, previous.as_ref());
-    let manifest = match written {
-        Ok(m) => m,
+    let WrittenBackup { manifest, failed } = match written {
+        Ok(w) => w,
         Err(e) => {
             let _ = manifest::remove_dir_all_if_exists(&dir);
             let _ = fs::remove_dir(&game_dir);
@@ -222,12 +228,27 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
         path: Some(path_string.clone()),
         error: None,
     })?;
-    log::info!("Saved {} files of {} to {path_string}", manifest.files.len(), game.title);
+    if failed.is_empty() {
+        log::info!("Saved {} files of {} to {path_string}", manifest.files.len(), game.title);
+    } else {
+        log::warn!(
+            "Saved {} files of {} to {path_string}, but {} file(s) could not be copied: {}",
+            manifest.files.len(),
+            game.title,
+            failed.len(),
+            failed.join("; ")
+        );
+    }
+    let pruned = retention::prune_game_backups(&game_dir, cfg.keep_backups, Some(&dir));
+    if !pruned.removed.is_empty() {
+        log::info!("Removed {} old backup(s) of {} ({} bytes)", pruned.removed.len(), game.title, pruned.freed_bytes);
+    }
     Ok(SavesBackupResult {
         ran: true,
         backup_path: Some(path_string),
         files: Some(manifest.files.len() as u64),
         bytes: Some(manifest.total_bytes()),
+        warnings: failed,
         ..Default::default()
     })
 }
@@ -311,6 +332,16 @@ fn previous_fingerprints(prev: &(PathBuf, Manifest)) -> std::collections::HashMa
     map
 }
 
+/// One written backup folder: the manifest and the files that could not be
+/// copied while the rest succeeded. A backup where every file failed returns
+/// an error instead and writes no manifest.
+#[derive(Debug, Clone)]
+pub struct WrittenBackup {
+    pub manifest: Manifest,
+    /// `path: error` lines of the files that could not be copied.
+    pub failed: Vec<String>,
+}
+
 pub fn write_backup(
     dir: &Path,
     game: &SavesGame,
@@ -318,7 +349,7 @@ pub fn write_backup(
     files: &[scan::ScannedFile],
     mode: &str,
     previous: Option<&(PathBuf, Manifest)>,
-) -> Result<Manifest> {
+) -> Result<WrittenBackup> {
     let mut manifest = Manifest {
         format: manifest::FORMAT,
         app: game.app_name.clone(),
@@ -372,13 +403,14 @@ pub fn write_backup(
             }
         }
     }
-    if !failed.is_empty() {
-        anyhow::bail!("{} of {} save file(s) could not be backed up: {}", failed.len(), files.len(), failed.join("; "));
+    if manifest.files.is_empty() {
+        if !failed.is_empty() {
+            anyhow::bail!("{} of {} save file(s) could not be backed up: {}", failed.len(), files.len(), failed.join("; "));
+        }
+        return Ok(WrittenBackup { manifest, failed });
     }
-    if !manifest.files.is_empty() {
-        manifest::write_manifest(dir, &manifest)?;
-    }
-    Ok(manifest)
+    manifest::write_manifest(dir, &manifest)?;
+    Ok(WrittenBackup { manifest, failed })
 }
 
 /// Arguments of `backupAfterPlay`.
@@ -439,12 +471,12 @@ mod tests {
 
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap();
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap().manifest;
 
         let b2 = dir.path().join("b2");
         fs::create_dir_all(&b2).unwrap();
         let prev1 = (b1.clone(), m1.clone());
-        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev1)).unwrap();
+        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev1)).unwrap().manifest;
         assert_eq!(m1.files.len(), 1);
         assert_eq!(m2.files.len(), 1);
         assert_eq!(m1.files[0].sha256, m2.files[0].sha256);
@@ -456,7 +488,7 @@ mod tests {
         let b3 = dir.path().join("b3");
         fs::create_dir_all(&b3).unwrap();
         let prev2 = (b2.clone(), m2.clone());
-        let m3 = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev2)).unwrap();
+        let m3 = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev2)).unwrap().manifest;
         assert_ne!(m1.files[0].sha256, m3.files[0].sha256);
         assert_eq!(m3.files[0].sha256, manifest::sha256_bytes(b"world"));
     }
@@ -470,14 +502,14 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap();
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap().manifest;
         // The stored copy is corrupted while the manifest still carries its hash.
         fs::write(b1.join("home/save.sav"), b"bad").unwrap();
 
         let b2 = dir.path().join("b2");
         fs::create_dir_all(&b2).unwrap();
         let prev = (b1, m1.clone());
-        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev)).unwrap();
+        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev)).unwrap().manifest;
         assert_eq!(fs::read(b2.join("home/save.sav")).unwrap(), b"hello");
         assert_eq!(m2.files[0].sha256, m1.files[0].sha256);
     }
@@ -510,7 +542,7 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "auto", None).unwrap();
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "auto", None).unwrap().manifest;
         let prev = (b1.clone(), m1.clone());
 
         assert!(unchanged_from_previous(Some(&prev), &[scanned(&src)]));
@@ -559,7 +591,7 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src), noise_scanned, crash_scanned], "auto", None).unwrap();
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src), noise_scanned, crash_scanned], "auto", None).unwrap().manifest;
         assert_eq!(m1.files.len(), 3);
         assert!(unchanged_from_previous(Some(&(b1, m1)), &[scanned(&src)]));
     }
@@ -600,9 +632,11 @@ mod tests {
         missing_file.rel = "missing.sav".into();
         let out = dir.path().join("out-partial");
         fs::create_dir_all(&out).unwrap();
-        let err = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None).unwrap_err();
-        assert!(err.to_string().contains("missing.sav"), "{err}");
-        assert!(err.to_string().contains("1 of 2"), "{err}");
-        assert!(!out.join("manifest.json").exists(), "an incomplete backup gets no manifest");
+        let written = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None).unwrap();
+        assert_eq!(written.manifest.files.len(), 1, "the file that could be copied is kept");
+        assert_eq!(written.failed.len(), 1);
+        assert!(written.failed[0].contains("missing.sav"), "{:?}", written.failed);
+        assert!(out.join("manifest.json").is_file(), "the partial backup keeps its manifest");
+        assert!(out.join("home/save.sav").is_file());
     }
 }

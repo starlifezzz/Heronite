@@ -346,5 +346,7 @@
   "Your Ludusavi custom entries": "Ваши пользовательские записи Ludusavi",
   "Your Ludusavi custom entries:": "Ваши пользовательские записи Ludusavi:",
   "{binary} timed out after {seconds}s": "Время ожидания {binary} истекло ({seconds} сек.)",
-  "◀ ▶ picks one for the entry.": "◀ ▶ — выбрать запись."
+  "◀ ▶ picks one for the entry.": "◀ ▶ — выбрать запись.",
+  "{n} file could not be copied": "{n} файл не может быть скопирован",
+  "{n} files could not be copied": "{n} файлы не могут быть скопированы"
 }

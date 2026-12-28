@@ -10,6 +10,10 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
 fn default_true() -> bool {
     true
 }
@@ -115,6 +119,10 @@ pub struct SavesSettings {
     /// Minutes between backups while a game runs; `None` = off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_minutes: Option<u32>,
+    /// Backups kept per game after each new one; `0` = keep every backup.
+    /// Locked backups are never removed and do not count toward the limit.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub keep_backups: u32,
     /// Extra folders searched read-only for backups (old formats included).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub restore_paths: Vec<String>,
@@ -149,6 +157,7 @@ impl Default for SavesSettings {
             auto_backup_on: Vec::new(),
             notify_only_on_failure: false,
             interval_minutes: None,
+            keep_backups: 0,
             restore_paths: Vec::new(),
             realtime_learning: true,
             game_paths: IndexMap::new(),
@@ -311,18 +320,27 @@ mod tests {
         assert!(parsed.realtime_learning);
         assert_eq!(parsed.mode, "auto");
 
-        let custom = SavesSettings { realtime_learning: false, mode: "manual".into(), interval_minutes: Some(10), ..Default::default() };
+        let custom = SavesSettings {
+            realtime_learning: false,
+            mode: "manual".into(),
+            interval_minutes: Some(10),
+            keep_backups: 10,
+            ..Default::default()
+        };
         let value = serde_json::to_value(&custom).unwrap();
         assert_eq!(value["realtimeLearning"], serde_json::json!(false));
         assert_eq!(value["mode"], "manual");
         assert_eq!(value["intervalMinutes"], 10);
+        assert_eq!(value["keepBackups"], 10);
         let back: SavesSettings = serde_json::from_value(value).unwrap();
         assert_eq!(back, custom);
 
         let value = serde_json::to_value(SavesSettings::default()).unwrap();
         assert!(value.get("realtimeLearning").is_none());
         assert!(value.get("intervalMinutes").is_none());
+        assert!(value.get("keepBackups").is_none());
         assert_eq!(value["mode"], "auto");
+        assert_eq!(SavesSettings::default().keep_backups, 0);
 
         let learned: LearnedSavePath = serde_json::from_str("{}").unwrap();
         assert_eq!(learned, LearnedSavePath::default());
