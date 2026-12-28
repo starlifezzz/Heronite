@@ -130,5 +130,12 @@
   "made on {os}": "créée sous {os}",
   "{n} backup": "{n} copie de sauvegarde",
   "{n} backups": "{n} copies de sauvegarde",
-  "{n} per full backup": "{n} par copie de sauvegarde complète"
+  "{n} per full backup": "{n} par copie de sauvegarde complète",
+  "Custom save locations": "Emplacements de sauvegarde personnalisés",
+  "No custom save locations yet. Add one if the game's saves are not found automatically.": "Aucun emplacement de sauvegarde personnalisé pour le moment. Ajoutez-en un si les sauvegardes du jeu ne sont pas trouvées automatiquement.",
+  "Add save location": "Ajouter un emplacement de sauvegarde",
+  "Path inside the chosen folder": "Chemin dans le dossier choisi",
+  "Steam userdata": "Userdata Steam",
+  "Absolute path": "Chemin absolu",
+  "Enter a path for the save location.": "Saisissez un chemin pour l'emplacement de sauvegarde."
 }

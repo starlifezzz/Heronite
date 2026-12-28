@@ -130,5 +130,12 @@
   "made on {os}": "{os} で作成",
   "{n} backup": "{n} 件のバックアップ",
   "{n} backups": "{n} 件のバックアップ",
-  "{n} per full backup": "フルバックアップごとに {n} 個"
+  "{n} per full backup": "フルバックアップごとに {n} 個",
+  "Custom save locations": "カスタムセーブデータの場所",
+  "No custom save locations yet. Add one if the game's saves are not found automatically.": "カスタムセーブデータの場所はまだありません。ゲームのセーブデータが自動で見つからない場合は追加してください。",
+  "Add save location": "セーブデータの場所を追加",
+  "Path inside the chosen folder": "選択したフォルダー内のパス",
+  "Steam userdata": "Steam ユーザーデータ",
+  "Absolute path": "絶対パス",
+  "Enter a path for the save location.": "セーブデータの場所のパスを入力してください。"
 }

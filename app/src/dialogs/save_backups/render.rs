@@ -6,13 +6,25 @@ use heronite_data::maintenance::human_size;
 use heronite_emulation::saves::{BackupEntry, RestorePlan, RestoreStatus, RestoreTarget};
 use heronite_i18n::{tr, trn};
 
-use super::{auto_backup_label, BackupKey, Load, Loaded, SaveBackupsView, Stage, AUTO_BACKUP_CHOICES};
+use super::{auto_backup_label, BackupKey, Load, Loaded, SaveBackupsView, Stage, AUTO_BACKUP_CHOICES, CUSTOM_ROOTS};
 use crate::icons::Icon;
 use crate::pages::settings::format_time;
 use crate::theme;
-use crate::ui::controls::{action_button, button_sm, caption, card_box, error_box, help_text, mini_checkbox, row, tabs, ButtonKind};
+use crate::ui::controls::{
+    action_button, button_sm, caption, card_box, error_box, help_text, mini_checkbox, row, segmented, tabs, ButtonKind,
+};
 use crate::ui::fields::{input_box, meta_text};
 use crate::ui::{icon, tool_button};
+
+fn custom_root_label(root: &str) -> SharedString {
+    match root {
+        "prefix" => tr!("Prefix").into(),
+        "install" => tr!("Game folder").into(),
+        "userdata" => tr!("Steam userdata").into(),
+        "home" => tr!("Home").into(),
+        _ => tr!("Absolute path").into(),
+    }
+}
 
 /// A backup's title (its name, else its date) and the line under it
 /// (the date when named, the old format, the size, locked).
@@ -295,6 +307,68 @@ impl SaveBackupsView {
             ))
             .child(action_button("sb-refresh", ButtonKind::Ghost, tr!("Refresh"), !busy, cx.listener(|v, _, _, cx| v.reload(cx))));
 
+        let mut custom_card = card_box().py(px(8.)).gap(px(6.));
+        if self.custom_paths.is_empty() && self.adding_custom.is_none() {
+            custom_card =
+                custom_card.child(meta_text(tr!("No custom save locations yet. Add one if the game's saves are not found automatically.")));
+        } else {
+            for (i, entry) in self.custom_paths.iter().enumerate() {
+                custom_card = custom_card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .text_color(theme::text_primary())
+                                .truncate()
+                                .child(format!("{}: {}", entry.root, entry.path)),
+                        )
+                        .child(action_button(
+                            SharedString::from(format!("sb-custom-remove-{i}")),
+                            ButtonKind::Ghost,
+                            tr!("Remove"),
+                            !busy,
+                            cx.listener(move |v, _, _, cx| v.remove_custom_path(i, cx)),
+                        )),
+                );
+            }
+        }
+        if let Some((root, input)) = self.adding_custom.as_ref() {
+            let root = *root;
+            let view = cx.entity().downgrade();
+            let items: Vec<(&'static str, SharedString)> = CUSTOM_ROOTS.iter().map(|r| (*r, custom_root_label(*r))).collect();
+            let picker = segmented("sb-custom-root", &items, root, !busy, move |r, _, cx| {
+                view.update(cx, |v, cx| v.set_custom_root(r, cx)).ok();
+            });
+            custom_card = custom_card.child(picker).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(input_box(input, false)))
+                    .child(
+                        button_sm(SharedString::from("sb-custom-add"), ButtonKind::Primary, tr!("Add"))
+                            .on_click(cx.listener(|v, _, _, cx| v.save_custom_path(cx))),
+                    )
+                    .child(
+                        button_sm(SharedString::from("sb-custom-cancel"), ButtonKind::Ghost, tr!("Cancel"))
+                            .on_click(cx.listener(|v, _, _, cx| v.cancel_add_custom(cx))),
+                    ),
+            );
+        } else {
+            custom_card = custom_card.child(action_button(
+                "sb-custom-add-start",
+                ButtonKind::Glass,
+                tr!("Add save location"),
+                !busy,
+                cx.listener(|v, _, window, cx| v.start_add_custom(window, cx)),
+            ));
+        }
+
         let undo = l.undo.as_ref().map(|u| {
             card_box().mt(px(12.)).py(px(10.)).child(
                 div()
@@ -381,7 +455,12 @@ impl SaveBackupsView {
             .child(caption(tr!("Backups")))
             .child(list)
             .child(actions)
-            .when(!self.orphan, |d| d.child(div().mt(px(12.)).child(caption(tr!("Learned save locations")))).child(learned_card))
+            .when(!self.orphan, |d| {
+                d.child(div().mt(px(12.)).child(caption(tr!("Custom save locations"))))
+                    .child(custom_card)
+                    .child(div().mt(px(12.)).child(caption(tr!("Learned save locations"))))
+                    .child(learned_card)
+            })
             .children(undo)
             .into_any_element()
     }

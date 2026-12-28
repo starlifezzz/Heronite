@@ -130,5 +130,12 @@
   "made on {os}": "创建于 {os}",
   "{n} backup": "{n} 个备份",
   "{n} backups": "{n} 个备份",
-  "{n} per full backup": "每个完整备份 {n} 个"
+  "{n} per full backup": "每个完整备份 {n} 个",
+  "Custom save locations": "自定义存档位置",
+  "No custom save locations yet. Add one if the game's saves are not found automatically.": "尚未添加自定义存档位置。如果未自动找到该游戏的存档，请添加一个。",
+  "Add save location": "添加存档位置",
+  "Path inside the chosen folder": "所选文件夹内的路径",
+  "Steam userdata": "Steam 用户数据",
+  "Absolute path": "绝对路径",
+  "Enter a path for the save location.": "请输入存档位置的路径。"
 }

@@ -10,14 +10,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::collection::Game;
-use heronite_data::models::{LearnedSavePath, SavesMode};
+use heronite_data::models::{LearnedSavePath, SavesMode, SavesPath};
 use heronite_data::{settings, DataPaths};
 use heronite_emulation::saves::restore::undo;
 use heronite_emulation::saves::{
     apply_restore, backup_for_game, delete_backup, list_backups, ludusavi, plan_restore, set_locked, set_name, steam_game_running,
     target_for_game, BackupEntry, BackupReason, RestoreOutcome, RestoreTarget, SavesBackupResult, SavesEnv, SavesGame,
 };
-use heronite_emulation::settings_ext::{remove_learned_save, set_saves_auto_backup_override};
+use heronite_emulation::settings_ext::{remove_learned_save, set_saves_auto_backup_override, set_saves_game_paths};
 use heronite_i18n::{tr, trc};
 use heronite_launch::SystemProbe;
 
@@ -130,6 +130,28 @@ pub struct SaveBackupsView {
     orphan: bool,
     /// Save locations learned for this game (shown for user correction).
     learned: Vec<LearnedSavePath>,
+    /// Save locations configured for this game.
+    custom_paths: Vec<SavesPath>,
+    /// The root and path field of a custom location being added.
+    adding_custom: Option<(&'static str, Entity<InputState>)>,
+}
+
+/// The root kinds a custom save location can start from.
+pub(super) const CUSTOM_ROOTS: [&str; 5] = ["prefix", "install", "userdata", "home", "absolute"];
+
+/// Adds a custom save location. False when the root is unknown, the path is
+/// empty, or the same location is already listed.
+fn push_custom_path(list: &mut Vec<SavesPath>, root: &str, path: &str) -> bool {
+    let root = root.trim().to_ascii_lowercase();
+    let path = path.trim();
+    if !CUSTOM_ROOTS.contains(&root.as_str()) || path.is_empty() {
+        return false;
+    }
+    if list.iter().any(|p| p.root.eq_ignore_ascii_case(&root) && p.path == path) {
+        return false;
+    }
+    list.push(SavesPath { root, path: path.to_owned(), extra: Default::default() });
+    true
 }
 
 /// The per-game automatic backup choices: as in Settings, on, off.
@@ -193,6 +215,7 @@ impl SaveBackupsView {
         let saves = settings::load(&paths).map(|s| s.saves).unwrap_or_default();
         let auto_backup_global = saves.mode() == SavesMode::Auto;
         let auto_backup = saves.auto_backup_override(&game.runner, &game.app_name);
+        let custom_paths = saves.game_paths_for(&game.runner, &game.app_name).map(|p| p.paths.clone()).unwrap_or_default();
         let learned = saves.learned_for(&game.runner, &game.app_name).to_vec();
         Self {
             paths,
@@ -219,6 +242,8 @@ impl SaveBackupsView {
             auto_backup,
             orphan: false,
             learned,
+            custom_paths,
+            adding_custom: None,
         }
     }
 
@@ -245,6 +270,8 @@ impl SaveBackupsView {
             auto_backup: None,
             orphan: true,
             learned: Vec::new(),
+            custom_paths: Vec::new(),
+            adding_custom: None,
         }
     }
 
@@ -340,6 +367,7 @@ impl SaveBackupsView {
 
     /// Reads the game's folders and its backups again.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.refresh_custom_paths();
         self.load = Load::Loading;
         let game = self.game.clone();
         cx.notify();
@@ -671,6 +699,76 @@ impl SaveBackupsView {
             settings::load(&self.paths).map(|s| s.saves.learned_for(&self.game.runner, &self.game.app_name).to_vec()).unwrap_or_default();
     }
 
+    fn refresh_custom_paths(&mut self) {
+        self.custom_paths = settings::load(&self.paths)
+            .ok()
+            .and_then(|s| s.saves.game_paths_for(&self.game.runner, &self.game.app_name).map(|p| p.paths.clone()))
+            .unwrap_or_default();
+    }
+
+    pub(crate) fn start_add_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = crate::ui::fields::new_input(window, cx, "", tr!("Path inside the chosen folder"));
+        input.update(cx, |s, cx| s.focus(window, cx));
+        self.adding_custom = Some(("home", input));
+        self.notice = None;
+        cx.notify();
+    }
+
+    pub(crate) fn set_custom_root(&mut self, root: &'static str, cx: &mut Context<Self>) {
+        if let Some((r, _)) = self.adding_custom.as_mut() {
+            *r = root;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cancel_add_custom(&mut self, cx: &mut Context<Self>) {
+        self.adding_custom = None;
+        cx.notify();
+    }
+
+    pub(crate) fn save_custom_path(&mut self, cx: &mut Context<Self>) {
+        let Some((root, input)) = self.adding_custom.as_ref() else { return };
+        let root = *root;
+        let raw = input.read(cx).value().trim().to_string();
+        let mut list = self.custom_paths.clone();
+        if !push_custom_path(&mut list, root, &raw) {
+            self.notice = Some((tr!("Enter a path for the save location.").into(), true));
+            cx.notify();
+            return;
+        }
+        self.adding_custom = None;
+        self.persist_custom_paths(list, cx);
+    }
+
+    pub(crate) fn remove_custom_path(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i >= self.custom_paths.len() {
+            return;
+        }
+        let mut list = self.custom_paths.clone();
+        list.remove(i);
+        self.persist_custom_paths(list, cx);
+    }
+
+    fn persist_custom_paths(&mut self, list: Vec<SavesPath>, cx: &mut Context<Self>) {
+        let prev = std::mem::replace(&mut self.custom_paths, list.clone());
+        cx.notify();
+        let (paths, runner, app_name) = (self.paths.clone(), self.game.runner.clone(), self.game.app_name.clone());
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { set_saves_game_paths(&paths, &runner, &app_name, &list) }).await;
+            this.update(cx, |v, cx| {
+                if let Err(err) = res {
+                    v.custom_paths = prev;
+                    v.notice = Some((tr!("Could not save the setting: {error}", error = format!("{err:#}")), true));
+                } else {
+                    cx.emit(());
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// User correction: forget a location learned from a session diff.
     pub(crate) fn forget_learned(&mut self, root: String, path: String, cx: &mut Context<Self>) {
         match remove_learned_save(&self.paths, &self.game.runner, &self.game.app_name, &root, &path) {
@@ -885,5 +983,19 @@ mod tests {
         let auto_view = SaveBackupsView::new_orphan(paths.clone(), &orphan);
         assert!(auto_view.auto_backup_global);
         assert_eq!(auto_view.auto_backup_summary(), heronite_i18n::tr!("On, as in Settings → Game saves."));
+    }
+
+    #[test]
+    fn push_custom_path_accepts_known_roots_and_skips_duplicates() {
+        let mut list = Vec::new();
+        assert!(push_custom_path(&mut list, "home", "Documents/My Game"));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].root, "home");
+        assert_eq!(list[0].path, "Documents/My Game");
+        assert!(!push_custom_path(&mut list, "home", "  Documents/My Game  "), "the same location twice");
+        assert!(!push_custom_path(&mut list, "unknown", "x"), "an unknown root");
+        assert!(!push_custom_path(&mut list, "prefix", "   "), "an empty path");
+        assert!(push_custom_path(&mut list, "prefix", "drive_c/users/steamuser/Saved Games/My Game"));
+        assert_eq!(list.len(), 2);
     }
 }

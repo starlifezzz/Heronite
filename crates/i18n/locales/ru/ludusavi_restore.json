@@ -130,5 +130,12 @@
   "made on {os}": "создано в {os}",
   "{n} backup": "{n} резервная копия",
   "{n} backups": "{n} резервных копий",
-  "{n} per full backup": "{n} на каждую полную копию"
+  "{n} per full backup": "{n} на каждую полную копию",
+  "Custom save locations": "Пользовательские расположения сохранений",
+  "No custom save locations yet. Add one if the game's saves are not found automatically.": "Пользовательских расположений сохранений пока нет. Добавьте одно, если сохранения игры не найдены автоматически.",
+  "Add save location": "Добавить расположение сохранений",
+  "Path inside the chosen folder": "Путь внутри выбранной папки",
+  "Steam userdata": "Userdata Steam",
+  "Absolute path": "Абсолютный путь",
+  "Enter a path for the save location.": "Введите путь для расположения сохранений."
 }

@@ -130,5 +130,12 @@
   "made on {os}": "{os} üzerinde oluşturuldu",
   "{n} backup": "{n} yedek",
   "{n} backups": "{n} yedek",
-  "{n} per full backup": "tam yedek başına {n}"
+  "{n} per full backup": "tam yedek başına {n}",
+  "Custom save locations": "Özel kayıt konumları",
+  "No custom save locations yet. Add one if the game's saves are not found automatically.": "Henüz özel kayıt konumu yok. Oyunun kayıtları otomatik olarak bulunamazsa bir tane ekleyin.",
+  "Add save location": "Kayıt konumu ekle",
+  "Path inside the chosen folder": "Seçilen klasör içindeki yol",
+  "Steam userdata": "Steam userdata",
+  "Absolute path": "Mutlak yol",
+  "Enter a path for the save location.": "Kayıt konumu için bir yol girin."
 }
