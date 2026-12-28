@@ -21,5 +21,9 @@ ureq.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+# Opening a folder handle to set its modified time in tests.
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
 [lints]
 workspace = true
