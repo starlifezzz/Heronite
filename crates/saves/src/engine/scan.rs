@@ -479,7 +479,7 @@ pub(crate) fn walk_matching(
     out: &mut Found,
     source: SaveSource,
 ) {
-    if depth > 5 || out.len() >= MAX_FOUND_FILES {
+    if depth > 5 || out.len() >= MAX_FOUND_FILES || !roots::is_real_dir(dir) {
         return;
     }
     for e in sorted_entries(dir) {
@@ -641,10 +641,12 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
             for cand in PREFIX_USER_DIRS {
                 let dir = user_dir.join(cand);
                 let rel = format!("{user_rel}/{cand}");
-                if !dir.is_dir() {
+                // A symlinked folder (or one behind a symlinked parent) may
+                // point at the host's own folders; never scan through it.
+                if !roots::real_subdir(pbase, &rel) {
                     continue;
                 }
-                if roots.dedicated_prefix && roots::real_subdir(pbase, &rel) {
+                if roots.dedicated_prefix {
                     walk_dir("prefix", &dir, &rel, &mut out, SaveSource::Heuristic);
                 } else if !tokens.is_empty() {
                     walk_matching("prefix", &dir, &rel, &tokens, 0, &mut out, SaveSource::Heuristic);
@@ -658,10 +660,10 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
                 let mut keys = BTreeSet::new();
                 for name in &electron_names {
                     let dir = user_dir.join("AppData").join("Roaming").join(name);
-                    if !dir.is_dir() {
+                    let rel = format!("{user_rel}/AppData/Roaming/{name}");
+                    if !roots::real_subdir(pbase, &rel) {
                         continue;
                     }
-                    let rel = format!("{user_rel}/AppData/Roaming/{name}");
                     walk_dir("prefix", &dir, &rel, &mut out, SaveSource::EngineFeature);
                     keys.extend(electron_save_keys(&dir));
                 }
@@ -680,8 +682,6 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
             for (rel, dir) in roots::prefix_shared_dirs(pbase) {
                 if roots::real_subdir(pbase, rel) {
                     walk_dir("prefix", &dir, rel, &mut out, SaveSource::Heuristic);
-                } else if !tokens.is_empty() {
-                    walk_matching("prefix", &dir, rel, &tokens, 0, &mut out, SaveSource::Heuristic);
                 }
             }
         }
@@ -864,5 +864,29 @@ mod tests {
             insert_found(&mut capped, "prefix", &format!("f{i}.sav"), PathBuf::from(format!("/x/f{i}.sav")), SaveSource::Heuristic);
         }
         assert_eq!(capped.len(), MAX_FOUND_FILES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_matching_does_not_traverse_a_symlinked_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let host_docs = dir.path().join("host-docs");
+        let game = host_docs.join("My Game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("slot.sav"), b"s").unwrap();
+        let link = dir.path().join("Documents");
+        std::os::unix::fs::symlink(&host_docs, &link).unwrap();
+        let tokens = vec![normalize_token("My Game")];
+        let mut out = BTreeMap::new();
+        walk_matching("prefix", &link, "drive_c/users/steamuser/Documents", &tokens, 0, &mut out, SaveSource::Heuristic);
+        assert!(out.is_empty(), "a symlinked folder must not be scanned: {out:?}");
+
+        let real_docs = dir.path().join("real-docs");
+        let real_game = real_docs.join("My Game");
+        fs::create_dir_all(&real_game).unwrap();
+        fs::write(real_game.join("slot.sav"), b"s").unwrap();
+        let mut found = BTreeMap::new();
+        walk_matching("prefix", &real_docs, "drive_c/users/steamuser/Documents", &tokens, 0, &mut found, SaveSource::Heuristic);
+        assert!(found.keys().any(|(_, rel)| rel.ends_with("My Game/slot.sav")), "{found:?}");
     }
 }

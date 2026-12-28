@@ -177,7 +177,7 @@ pub fn game_roots(host: &dyn SavesHost, game: &SavesGame) -> GameRoots {
         if let Some(raw) = host.configured_wine_prefix(&game.app_name) {
             if let Some(p) = wine_prefix_for(&raw, host) {
                 let shared = host.shared_wine_prefixes(&home);
-                let is_shared = shared.iter().any(|s| paths_same(Path::new(s), Path::new(&p)));
+                let is_shared = shared.iter().any(|s| prefixes_same(Path::new(s), Path::new(&p)));
                 roots.dedicated_prefix = !is_shared;
                 roots.prefix = Some(p);
             }
@@ -264,6 +264,30 @@ pub fn paths_same(a: &Path, b: &Path) -> bool {
         let norm = |p: &Path| p.to_string_lossy().trim_end_matches('/').to_string();
         norm(a) == norm(b)
     }
+}
+
+/// Whether two prefix paths name the same prefix: equal after normalizing,
+/// `<dir>` versus its `pfx` child, or the same folder reached through a
+/// symlink.
+pub fn prefixes_same(a: &Path, b: &Path) -> bool {
+    if prefixes_same_form(a, b) {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => prefixes_same_form(&ca, &cb),
+        _ => false,
+    }
+}
+
+fn prefixes_same_form(a: &Path, b: &Path) -> bool {
+    paths_same(a, b) || is_pfx_child_of(a, b) || is_pfx_child_of(b, a)
+}
+
+/// Whether `child` is `<parent>/pfx`, the form `wine_prefix_for` returns for
+/// a Proton-style prefix.
+fn is_pfx_child_of(child: &Path, parent: &Path) -> bool {
+    let Some(name) = child.file_name() else { return false };
+    name.to_string_lossy().eq_ignore_ascii_case("pfx") && child.parent().is_some_and(|p| paths_same(p, parent))
 }
 
 /// Whether `path` itself is an existing directory, not a symlink to one.
@@ -491,5 +515,30 @@ mod tests {
         assert!(paths_same(Path::new("/a/b/"), Path::new("/a/b")));
         assert!(paths_same(Path::new("/a/b"), Path::new("/a/b/")));
         assert!(!paths_same(Path::new("/a/b"), Path::new("/a/c")));
+    }
+
+    #[test]
+    fn prefixes_same_matches_a_pfx_child_and_symlinked_locations() {
+        assert!(prefixes_same(Path::new("/prefixes/shared"), Path::new("/prefixes/shared/pfx")));
+        assert!(prefixes_same(Path::new("/prefixes/shared/pfx"), Path::new("/prefixes/shared")));
+        assert!(prefixes_same(Path::new("/prefixes/shared/"), Path::new("/prefixes/shared")));
+        assert!(!prefixes_same(Path::new("/prefixes/shared"), Path::new("/prefixes/other/pfx")));
+        assert!(!prefixes_same(Path::new("/prefixes/shared"), Path::new("/prefixes/shared/pfx2")));
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("pfx")).unwrap();
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            assert!(prefixes_same(&link, &real));
+            assert!(prefixes_same(&link, &real.join("pfx")));
+        }
+        #[cfg(not(unix))]
+        {
+            assert!(prefixes_same(&real.join("pfx"), &real));
+        }
     }
 }
