@@ -340,7 +340,7 @@ impl SaveBackupsView {
         if let Some((root, input)) = self.adding_custom.as_ref() {
             let root = *root;
             let view = cx.entity().downgrade();
-            let items: Vec<(&'static str, SharedString)> = CUSTOM_ROOTS.iter().map(|r| (*r, custom_root_label(*r))).collect();
+            let items: Vec<(&'static str, SharedString)> = CUSTOM_ROOTS.iter().map(|r| (*r, custom_root_label(r))).collect();
             let picker = segmented("sb-custom-root", &items, root, !busy, move |r, _, cx| {
                 view.update(cx, |v, cx| v.set_custom_root(r, cx)).ok();
             });
