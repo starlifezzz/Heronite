@@ -8,7 +8,7 @@ mod backup {
 
     use crate::saves::notification;
     use crate::saves::BACKUP_IN_FLIGHT_LOCK;
-    use crate::saves::{list_backups, set_locked, SavesEnv};
+    use crate::saves::{delete_backup, list_backups, set_locked, SavesEnv};
     use crate::settings_ext::{
         set_saves_auto_backup, set_saves_auto_backup_override, set_saves_game_paths, set_saves_settings, SavesSettingsPatch,
     };
@@ -359,6 +359,50 @@ mod backup {
     }
 
     #[test]
+    fn newest_listed_backup_follows_deletes_and_pruning() {
+        let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let (paths, probe) = prepare_home_game(dir.path());
+        let save = dir.path().join("home/saves/save.sav");
+        let env = SavesEnv::new(&paths, &probe);
+        let game = simple_game();
+        let newest = || list_backups(&env, &game).into_iter().next();
+
+        fs::write(&save, b"one").unwrap();
+        let first = backup_for_game(&env, &game, BackupReason::Manual);
+        let first_path = PathBuf::from(first.backup_path.unwrap());
+        let first_manifest = manifest::read_manifest(&first_path).unwrap();
+        assert_eq!(newest().map(|b| b.path), Some(first_path.clone()));
+
+        fs::write(&save, b"two").unwrap();
+        let second = backup_for_game(&env, &game, BackupReason::Manual);
+        let second_path = PathBuf::from(second.backup_path.unwrap());
+        let second_manifest = manifest::read_manifest(&second_path).unwrap();
+        let second_listed = newest().expect("the second backup is listed newest");
+        assert_eq!(second_listed.path, second_path);
+        assert_eq!(second_listed.when, second_manifest.created);
+
+        // Deleting the newest backup makes the remaining one the newest again.
+        let entry = list_backups(&env, &game).into_iter().find(|b| b.path == second_path).expect("the second backup is listed");
+        delete_backup(&entry).unwrap();
+        assert!(!second_path.exists());
+        let remaining = newest().expect("the first backup is still listed");
+        assert_eq!(remaining.path, first_path);
+        assert_eq!(remaining.when, first_manifest.created);
+
+        // Pruning it away (keep 1) leaves the new backup as the newest.
+        set_saves_settings(&paths, &SavesSettingsPatch { keep_backups: Some(1), ..Default::default() }).unwrap();
+        fs::write(&save, b"three").unwrap();
+        let third = backup_for_game(&env, &game, BackupReason::Manual);
+        let third_path = PathBuf::from(third.backup_path.unwrap());
+        assert!(!first_path.exists(), "the first backup is pruned");
+        assert_eq!(newest().map(|b| b.path), Some(third_path.clone()));
+
+        delete_backup(&list_backups(&env, &game).into_iter().find(|b| b.path == third_path).unwrap()).unwrap();
+        assert!(newest().is_none(), "no backup left to report");
+    }
+
+    #[test]
     fn after_play_skips_short_sessions_and_runs_an_automatic_backup_otherwise() {
         let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
@@ -628,6 +672,8 @@ mod list {
         assert_eq!(list[0].path, extra.join(&folder).join("b"));
         assert_eq!(list[1].path, primary.join(&folder).join("a"));
         assert!(list.iter().all(|e| e.format == BackupFormat::Own));
+        assert!(!list[0].in_backup_root && list[0].read_only(), "a backup only in a restore folder is read-only");
+        assert!(list[1].in_backup_root && !list[1].read_only(), "a backup in the backup folder stays editable");
     }
 
     #[test]
@@ -1616,6 +1662,7 @@ mod restore {
             locked: false,
             app: "g".into(),
             title: "Game".into(),
+            in_backup_root: true,
         }
     }
 
@@ -1716,6 +1763,7 @@ mod manage {
             locked: false,
             app: "g".into(),
             title: "Game".into(),
+            in_backup_root: true,
         }
     }
 
@@ -1777,6 +1825,27 @@ mod manage {
             assert_eq!(delete_backup(&e).unwrap_err(), expected);
         }
         assert!(path.is_dir(), "a read-only backup is never deleted");
+    }
+
+    #[test]
+    fn own_backups_outside_the_backup_folder_are_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut e) = own_dir(dir.path());
+        e.in_backup_root = false;
+        assert!(e.read_only(), "an own backup in a restore folder is read-only");
+        let expected = tr!("Backups in restore folders are read-only.");
+
+        assert_eq!(set_name(&e, "x").unwrap_err(), expected);
+        assert_eq!(set_locked(&e, true).unwrap_err(), expected);
+        assert_eq!(delete_backup(&e).unwrap_err(), expected);
+        assert_eq!(manifest::read_manifest(&path).unwrap().comment, "");
+        assert!(!manifest::read_manifest(&path).unwrap().locked);
+        assert!(path.is_dir(), "a restore folder backup is never deleted");
+
+        e.in_backup_root = true;
+        assert!(!e.read_only());
+        set_name(&e, "kept").unwrap();
+        assert_eq!(manifest::read_manifest(&path).unwrap().comment, "kept");
     }
 
     #[test]

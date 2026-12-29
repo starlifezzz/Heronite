@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "選択したフォルダー内のパス",
   "Steam userdata": "Steam ユーザーデータ",
   "Absolute path": "絶対パス",
-  "Enter a path for the save location.": "セーブデータの場所のパスを入力してください。"
+  "Enter a path for the save location.": "セーブデータの場所のパスを入力してください。",
+  "Restore folder · read-only": "復元フォルダー · 読み取り専用",
+  "Backups in restore folders are read-only.": "復元フォルダー内のバックアップは読み取り専用です。"
 }

@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "Путь внутри выбранной папки",
   "Steam userdata": "Userdata Steam",
   "Absolute path": "Абсолютный путь",
-  "Enter a path for the save location.": "Введите путь для расположения сохранений."
+  "Enter a path for the save location.": "Введите путь для расположения сохранений.",
+  "Restore folder · read-only": "Папка восстановления · только чтение",
+  "Backups in restore folders are read-only.": "Резервные копии в папках восстановления доступны только для чтения."
 }

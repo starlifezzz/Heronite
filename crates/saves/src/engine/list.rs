@@ -40,12 +40,16 @@ pub struct BackupEntry {
     pub locked: bool,
     pub app: String,
     pub title: String,
+    /// Whether the backup is inside the configured backup folder (false
+    /// when it is only found in one of the extra restore folders).
+    pub in_backup_root: bool,
 }
 
 impl BackupEntry {
-    /// Old formats are never changed, renamed, deleted or pruned.
+    /// Old formats and backups found only in a restore folder are never
+    /// changed, renamed, deleted or pruned.
     pub fn read_only(&self) -> bool {
-        self.format != BackupFormat::Own
+        self.format != BackupFormat::Own || !self.in_backup_root
     }
 }
 
@@ -79,7 +83,8 @@ pub fn list_backups(host: &dyn SavesHost, game: &SavesGame) -> Vec<BackupEntry> 
     let app_folder = manifest::game_folder(&game.title, &game.app_name);
     let legacy_names = legacy_dir_names(&game.title);
     let mut out: Vec<BackupEntry> = Vec::new();
-    for root in &search_roots {
+    for (root_index, root) in search_roots.iter().enumerate() {
+        let in_backup_root = root_index == 0;
         let game_dir = root.join(&app_folder);
         if let Ok(entries) = fs::read_dir(&game_dir) {
             for e in entries.filter_map(Result::ok) {
@@ -107,6 +112,7 @@ pub fn list_backups(host: &dyn SavesHost, game: &SavesGame) -> Vec<BackupEntry> 
                     locked: m.locked,
                     app: m.app.clone(),
                     title: if m.title.is_empty() { game.title.clone() } else { m.title.clone() },
+                    in_backup_root,
                 });
             }
         }
@@ -133,6 +139,7 @@ pub fn list_backups(host: &dyn SavesHost, game: &SavesGame) -> Vec<BackupEntry> 
                     locked: false,
                     app: game.app_name.clone(),
                     title: if b.game_name.is_empty() { game.title.clone() } else { b.game_name.clone() },
+                    in_backup_root,
                 });
             }
         }

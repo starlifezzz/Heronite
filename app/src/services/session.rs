@@ -19,7 +19,7 @@ use heronite_emulation::saves::{
     SavesBackupResult, SavesEnv, SavesGame, SessionWatcher, Snapshot, AFTER_SESSION_GRACE,
 };
 use heronite_emulation::{remember_save_state_key, HostEnv};
-use heronite_i18n::tr;
+use heronite_i18n::{tr, trn};
 use heronite_launch::hooks::HookGame;
 use heronite_launch::probe::Probe;
 use heronite_launch::{LaunchEvent, SystemProbe};
@@ -459,9 +459,11 @@ impl Session {
                             let env = SavesEnv::new(&paths, &probe);
                             let tick = native_periodic_backup(&env, &game, current);
                             let only_failures = data_settings::load(&paths).map(|s| s.saves.notify_only_on_failure).unwrap_or(false);
-                            if let Some(n) =
-                                tick.result.as_ref().and_then(|r| periodic_notice(r, &game.title)).filter(|n| !only_failures || n.error)
-                            {
+                            let notice = tick
+                                .result
+                                .as_ref()
+                                .and_then(|r| periodic_notice(r, &game.title).filter(|n| show_native_notice(only_failures, n, r)));
+                            if let Some(n) = notice {
                                 // Fails only once the Session is gone: nobody to tell.
                                 let _ = tx.unbounded_send(n);
                             }
@@ -694,7 +696,13 @@ fn after_play_native(paths: &DataPaths, info: &SessionInfo, elapsed: Duration, p
             elapsed_seconds: elapsed.as_secs(),
         },
     )?;
-    backup_notice(&result, &info.title).filter(|n| !only_failures || n.error)
+    backup_notice(&result, &info.title).filter(|n| show_native_notice(only_failures, n, &result))
+}
+
+/// Whether a native backup notice is shown with `notify_only_on_failure`:
+/// failures and partial backups (files that could not be copied) are told.
+fn show_native_notice(only_failures: bool, n: &Notice, result: &SavesBackupResult) -> bool {
+    !only_failures || n.error || !result.warnings.is_empty()
 }
 
 fn ludusavi_backup_notice(result: &LudusaviBackupResult, title: &str) -> Option<Notice> {
@@ -733,12 +741,12 @@ pub fn backup_notice(result: &SavesBackupResult, title: &str) -> Option<Notice> 
 /// A backup while the game runs: saved ones only in the Collection (one every interval would flood the desktop); failures like after play.
 pub fn periodic_notice(result: &SavesBackupResult, title: &str) -> Option<Notice> {
     if result.ran {
-        return Some(Notice {
-            title: "Heronite".into(),
-            text: tr!("Backed up {name} while playing", name = title),
-            error: false,
-            desktop: false,
-        });
+        let mut text = tr!("Backed up {name} while playing", name = title);
+        if !result.warnings.is_empty() {
+            let missing = trn!(result.warnings.len(), "{n} file could not be copied", "{n} files could not be copied");
+            text.push_str(&format!(" \u{b7} {missing}"));
+        }
+        return Some(Notice { title: "Heronite".into(), text, error: false, desktop: false });
     }
     backup_notice(result, title)
 }
@@ -752,7 +760,7 @@ mod tests {
     use heronite_emulation::saves::SavesBackupResult;
     use heronite_launch::probe::FakeProbe;
 
-    use super::{after_play, counts_on_gog, periodic_notice, Notice};
+    use super::{after_play, counts_on_gog, periodic_notice, show_native_notice, Notice};
     use crate::runtime::SessionInfo;
 
     static TURN: Mutex<()> = Mutex::new(());
@@ -856,5 +864,63 @@ mod tests {
         assert_eq!(n.text, "Save backup failed: boom");
         let busy = SavesBackupResult { skipped_reason: Some("already-running".into()), ..Default::default() };
         assert_eq!(periodic_notice(&busy, "x"), None);
+    }
+
+    #[test]
+    fn partial_backups_are_announced_and_not_hidden_by_notify_only_on_failure() {
+        let partial =
+            SavesBackupResult { ran: true, backup_path: Some("/b".into()), warnings: vec!["/x: denied".into()], ..Default::default() };
+        let n = periodic_notice(&partial, "Hades").unwrap();
+        assert_eq!(
+            n,
+            Notice {
+                title: "Heronite".into(),
+                text: "Backed up Hades while playing \u{b7} 1 file could not be copied".into(),
+                error: false,
+                desktop: false,
+            }
+        );
+        assert!(show_native_notice(true, &n, &partial), "partial backups are shown even with only-failures on");
+
+        let two = SavesBackupResult { warnings: vec!["/x: denied".into(), "/y: denied".into()], ..partial.clone() };
+        let n = periodic_notice(&two, "Hades").unwrap();
+        assert!(n.text.ends_with("2 files could not be copied"), "{}", n.text);
+        assert!(show_native_notice(true, &n, &two));
+
+        let saved = SavesBackupResult { warnings: Vec::new(), ..partial.clone() };
+        let n = periodic_notice(&saved, "Hades").unwrap();
+        assert!(!show_native_notice(true, &n, &saved), "a clean backup stays hidden with only-failures on");
+        assert!(show_native_notice(false, &n, &saved));
+
+        let failed = SavesBackupResult { error: Some("boom".into()), ..Default::default() };
+        let n = periodic_notice(&failed, "Hades").unwrap();
+        assert!(n.error && show_native_notice(true, &n, &failed));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_partial_backup_after_play_still_notifies_with_only_failures_on() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _turn = turn();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join("saves")).unwrap();
+        let settings = settings_with_save(&home, "auto", true, "").replace("\"hades.sav\"", "\"saves\"");
+        let (_d, paths) = data_dir(&settings);
+        std::fs::write(home.join("saves/good.sav"), b"good").unwrap();
+        let bad = home.join("saves/bad.sav");
+        std::fs::write(&bad, b"bad").unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let probe = FakeProbe::new(home.to_str().unwrap());
+        let n = after_play(&paths, &info(), Duration::from_secs(120), &probe);
+        let _ = std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644));
+        if !heronite_platform::supported(heronite_platform::Feature::SaveBackups) {
+            assert_eq!(n, None, "save backups are off on this system, whatever the setting");
+            return;
+        }
+        let n = n.expect("a partial backup is still announced with only-failures on");
+        assert!(!n.error && n.desktop);
+        assert!(n.text.contains("1 file could not be copied"), "{}", n.text);
     }
 }

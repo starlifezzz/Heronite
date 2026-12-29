@@ -947,6 +947,7 @@ mod tests {
             locked: false,
             app: "g".into(),
             title: "Game".into(),
+            in_backup_root: true,
         };
         let b1 = entry("b1", "/saves/1", "2026-01-01");
         let b2 = entry("b2", "/saves/2", "2026-02-01");

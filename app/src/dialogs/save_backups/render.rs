@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use heronite_data::maintenance::human_size;
-use heronite_emulation::saves::{BackupEntry, RestorePlan, RestoreStatus, RestoreTarget};
+use heronite_emulation::saves::{BackupEntry, BackupFormat, RestorePlan, RestoreStatus, RestoreTarget};
 use heronite_i18n::{tr, trn};
 
 use super::{auto_backup_label, BackupKey, Load, Loaded, SaveBackupsView, Stage, AUTO_BACKUP_CHOICES, CUSTOM_ROOTS};
@@ -38,7 +38,8 @@ pub(super) fn backup_line(b: &BackupEntry) -> (String, String) {
         b.comment.clone()
     };
     if b.read_only() {
-        facts.push(tr!("Old format \u{b7} read-only").into());
+        let label = if b.format == BackupFormat::Own { tr!("Restore folder \u{b7} read-only") } else { tr!("Old format \u{b7} read-only") };
+        facts.push(label.into());
     }
     if b.mode == "pre-restore" {
         facts.push(tr!("Before a restore").into());

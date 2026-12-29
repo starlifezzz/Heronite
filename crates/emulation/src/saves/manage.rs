@@ -8,6 +8,7 @@ use heronite_saves::engine::manage::ManageError;
 fn message(error: ManageError) -> String {
     match error {
         ManageError::ReadOnly => tr!("Old backups are read-only.").to_string(),
+        ManageError::RestoreFolder => tr!("Backups in restore folders are read-only.").to_string(),
         ManageError::ManifestUnreadable => tr!("The backup's manifest is missing or unreadable.").to_string(),
         ManageError::Io(e) => e,
     }

@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "所选文件夹内的路径",
   "Steam userdata": "Steam 用户数据",
   "Absolute path": "绝对路径",
-  "Enter a path for the save location.": "请输入存档位置的路径。"
+  "Enter a path for the save location.": "请输入存档位置的路径。",
+  "Restore folder · read-only": "还原文件夹 · 只读",
+  "Backups in restore folders are read-only.": "还原文件夹中的备份为只读。"
 }

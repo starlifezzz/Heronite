@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "Ścieżka wewnątrz wybranego folderu",
   "Steam userdata": "Dane użytkownika Steam",
   "Absolute path": "Ścieżka bezwzględna",
-  "Enter a path for the save location.": "Podaj ścieżkę lokalizacji zapisu."
+  "Enter a path for the save location.": "Podaj ścieżkę lokalizacji zapisu.",
+  "Restore folder · read-only": "Folder przywracania · tylko do odczytu",
+  "Backups in restore folders are read-only.": "Kopie zapasowe w folderach przywracania są tylko do odczytu."
 }

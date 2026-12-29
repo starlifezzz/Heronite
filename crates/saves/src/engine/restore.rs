@@ -792,6 +792,7 @@ mod tests {
             locked: false,
             app: "g".into(),
             title: "Game".into(),
+            in_backup_root: true,
         }
     }
 

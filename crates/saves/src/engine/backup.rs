@@ -222,12 +222,14 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     }
 
     let path_string = dir.to_string_lossy().into_owned();
-    host.record_saves_backup(&BackupRecord {
+    if let Err(e) = host.record_saves_backup(&BackupRecord {
         at: Some(manifest.created.clone()),
         game: Some(game.title.clone()),
         path: Some(path_string.clone()),
         error: None,
-    })?;
+    }) {
+        log::error!("saved backup of {} at {path_string}, but recording it failed: {e:#}", game.title);
+    }
     if failed.is_empty() {
         log::info!("Saved {} files of {} to {path_string}", manifest.files.len(), game.title);
     } else {
@@ -443,7 +445,87 @@ pub fn backup_after_play(host: &dyn SavesHost, play: &AfterPlay) -> Option<Saves
 mod tests {
     use super::*;
 
+    use crate::config::{SavesGamePaths, SavesPath, SavesSettings};
     use crate::engine::IN_FLIGHT_TEST_LOCK;
+    use crate::host::{LearnedObservation, LocalMetaInfo, SideloadInfo, SteamData};
+
+    struct StubHost {
+        home: String,
+        data: PathBuf,
+        cfg: SavesSettings,
+        fail_record: bool,
+        recorded: std::cell::Cell<usize>,
+    }
+
+    impl SavesHost for StubHost {
+        fn home(&self) -> String {
+            self.home.clone()
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            Path::new(path).exists()
+        }
+
+        fn data_root(&self) -> PathBuf {
+            self.data.clone()
+        }
+
+        fn load_saves_settings(&self) -> anyhow::Result<SavesSettings> {
+            Ok(self.cfg.clone())
+        }
+
+        fn local_meta(&self, _app_name: &str) -> LocalMetaInfo {
+            LocalMetaInfo::default()
+        }
+
+        fn sideload(&self, _game: &SavesGame) -> Option<SideloadInfo> {
+            None
+        }
+
+        fn legendary_install_path(&self, _game: &SavesGame) -> Option<String> {
+            None
+        }
+
+        fn steam_data(&self, _steam_app_id: &str) -> SteamData {
+            SteamData::default()
+        }
+
+        fn configured_wine_prefix(&self, _app_name: &str) -> Option<String> {
+            None
+        }
+
+        fn shared_wine_prefixes(&self, _home: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn epic_save_path(&self, _app_name: &str) -> Option<String> {
+            None
+        }
+
+        fn game_config_save_locations(&self, _app_name: &str, _home: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn record_saves_backup(&self, _record: &BackupRecord) -> anyhow::Result<()> {
+            self.recorded.set(self.recorded.get() + 1);
+            if self.fail_record {
+                anyhow::bail!("settings are read-only");
+            }
+            Ok(())
+        }
+
+        fn cleanup_learned_noise(&self) -> anyhow::Result<usize> {
+            Ok(0)
+        }
+
+        fn record_learned_saves(&self, _runner: &str, _app_name: &str, _observations: &[LearnedObservation]) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn import_learned_saves(&self, _runner: &str, _app_name: &str, _observations: &[LearnedObservation]) -> anyhow::Result<usize> {
+            Ok(0)
+        }
+    }
 
     fn roots(home: &Path) -> GameRoots {
         GameRoots {
@@ -638,5 +720,58 @@ mod tests {
         assert!(written.failed[0].contains("missing.sav"), "{:?}", written.failed);
         assert!(out.join("manifest.json").is_file(), "the partial backup keeps its manifest");
         assert!(out.join("home/save.sav").is_file());
+    }
+
+    #[test]
+    fn a_failed_record_keeps_the_backup_and_still_prunes() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("save.sav"), b"hello").unwrap();
+        let backups = dir.path().join("backups");
+        let mut cfg = SavesSettings {
+            mode: "manual".into(),
+            backup_path: backups.to_string_lossy().into_owned(),
+            keep_backups: 1,
+            ..Default::default()
+        };
+        cfg.game_paths.insert(
+            "sideload:g".into(),
+            SavesGamePaths {
+                paths: vec![SavesPath { root: "home".into(), path: "save.sav".into(), extra: Default::default() }],
+                extra: Default::default(),
+            },
+        );
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let game_dir = backups.join(manifest::game_folder(&game.title, &game.app_name));
+        let old = game_dir.join("manual-20200101T000000Z");
+        fs::create_dir_all(&old).unwrap();
+        let old_manifest = Manifest {
+            format: manifest::FORMAT,
+            app: game.app_name.clone(),
+            title: game.title.clone(),
+            created: "2020-01-01T00:00:00.000Z".into(),
+            mode: "manual".into(),
+            writer: manifest::WRITER.into(),
+            ..Default::default()
+        };
+        manifest::write_manifest(&old, &old_manifest).unwrap();
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: true,
+            recorded: std::cell::Cell::new(0),
+        };
+
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "the saved backup is kept when recording it fails: {result:?}");
+        assert_eq!(result.error, None);
+        let path = PathBuf::from(result.backup_path.expect("the backup path is reported"));
+        assert!(path.join("manifest.json").is_file());
+        assert!(path.join("home/save.sav").is_file());
+        assert!(!old.exists(), "retention still prunes old backups");
+        assert_eq!(host.recorded.get(), 1, "the record failure is not turned into an error record");
     }
 }

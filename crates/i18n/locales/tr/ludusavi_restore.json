@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "Seçilen klasör içindeki yol",
   "Steam userdata": "Steam userdata",
   "Absolute path": "Mutlak yol",
-  "Enter a path for the save location.": "Kayıt konumu için bir yol girin."
+  "Enter a path for the save location.": "Kayıt konumu için bir yol girin.",
+  "Restore folder · read-only": "Geri yükleme klasörü · salt okunur",
+  "Backups in restore folders are read-only.": "Geri yükleme klasörlerindeki yedekler salt okunurdur."
 }

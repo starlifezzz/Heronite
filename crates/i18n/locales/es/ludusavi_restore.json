@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "Ruta dentro de la carpeta elegida",
   "Steam userdata": "Userdata de Steam",
   "Absolute path": "Ruta absoluta",
-  "Enter a path for the save location.": "Introduce una ruta para la ubicación de guardado."
+  "Enter a path for the save location.": "Introduce una ruta para la ubicación de guardado.",
+  "Restore folder · read-only": "Carpeta de restauración · solo lectura",
+  "Backups in restore folders are read-only.": "Las copias en carpetas de restauración son de solo lectura."
 }

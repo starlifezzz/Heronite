@@ -15,7 +15,7 @@ use crate::icons::Icon;
 use crate::pages::PageCtx;
 use crate::theme;
 use crate::ui::controls::{caption, card, card_box, help_text, segmented, toggle_row};
-use crate::ui::fields::{choose_path, meta_text, new_input, on_commit, path_field, select_field};
+use crate::ui::fields::{choose_path, input_box, labeled, meta_text, new_input, on_commit, path_field, select_field};
 use crate::ui::icon;
 
 const FORMATS: [(&str, &str); 2] = [("zip", "Zip"), ("simple", n_!("Simple folder"))];
@@ -27,6 +27,10 @@ const INTERVALS: [(Option<u32>, &str); 5] = [
     (Some(60), n_!("Every hour")),
     (Some(120), n_!("Every 2 hours")),
 ];
+
+fn is_preset_interval(minutes: Option<u32>) -> bool {
+    INTERVALS.iter().any(|(m, _)| *m == minutes)
+}
 
 /// The label of an interval, also of one typed into `settings.json`.
 fn interval_label(minutes: Option<u32>) -> String {
@@ -69,6 +73,8 @@ pub struct State {
     binary: Entity<InputState>,
     lu_folder: Entity<InputState>,
     folder: Entity<InputState>,
+    interval_input: Entity<InputState>,
+    interval_custom: bool,
     details_open: Option<bool>,
     format_open: bool,
     compression_open: bool,
@@ -100,12 +106,26 @@ impl State {
                 save(d, SavesSettingsPatch { backup_path: Some(v), ..Default::default() }, cx);
             }
         });
+        let interval_text = s.saves.interval_minutes.map(|m| m.to_string()).unwrap_or_default();
+        let interval_input = new_input(window, cx, &interval_text, "5-1440");
+        on_commit(&interval_input, window, cx, |d: &mut SettingsPage, v, window, cx| {
+            let Ok(minutes) = v.parse::<u32>() else { return };
+            if Some(minutes) != d.settings.saves.interval_minutes {
+                save(d, SavesSettingsPatch { interval_minutes: Some(Some(minutes)), ..Default::default() }, cx);
+            }
+            let stored = d.settings.saves.interval_minutes;
+            d.saves.interval_custom = !is_preset_interval(stored);
+            let text = stored.map(|m| m.to_string()).unwrap_or_default();
+            d.saves.interval_input.update(cx, |s, cx| s.set_value(text, window, cx));
+        });
         Self {
             detected: None,
             detecting: false,
             binary,
             lu_folder,
             folder,
+            interval_input,
+            interval_custom: !is_preset_interval(s.saves.interval_minutes),
             details_open: None,
             format_open: false,
             compression_open: false,
@@ -523,26 +543,46 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
     }));
 
     let any_auto = l.any_auto_backup();
+    let interval_value = if d.saves.interval_custom && l.interval_minutes.is_none() {
+        tr!("Custom…").to_string()
+    } else {
+        interval_label(l.interval_minutes)
+    };
+    let interval_options: Vec<(SharedString, bool)> = INTERVALS
+        .iter()
+        .map(|(m, lbl)| (SharedString::from(tr(lbl)), !d.saves.interval_custom && *m == l.interval_minutes))
+        .chain([(SharedString::from(tr!("Custom…")), d.saves.interval_custom)])
+        .collect();
+    let custom_interval = d.saves.interval_custom.then(|| labeled(tr!("Minutes"), input_box(&d.saves.interval_input, !any_auto)));
     let interval = card_box()
         .py(px(12.))
         .gap(px(8.))
         .child(select_field(
             "saves-interval",
             Some(tr!("Also back up while playing")),
-            interval_label(l.interval_minutes),
+            interval_value,
             !any_auto,
             d.saves.interval_open && any_auto,
-            INTERVALS.iter().map(|(m, lbl)| (tr(lbl).into(), *m == l.interval_minutes)).collect(),
+            interval_options,
             cx,
             |d: &mut SettingsPage, _, cx| {
                 d.saves.interval_open = !d.saves.interval_open;
                 cx.notify();
             },
-            |d: &mut SettingsPage, i, _, cx| {
+            |d: &mut SettingsPage, i, window, cx| {
                 d.saves.interval_open = false;
-                save(d, SavesSettingsPatch { interval_minutes: Some(INTERVALS[i].0), ..Default::default() }, cx);
+                if i == INTERVALS.len() {
+                    d.saves.interval_custom = true;
+                    let text = d.settings.saves.interval_minutes.map(|m| m.to_string()).unwrap_or_default();
+                    d.saves.interval_input.update(cx, |s, cx| s.set_value(text, window, cx));
+                } else {
+                    d.saves.interval_custom = false;
+                    save(d, SavesSettingsPatch { interval_minutes: Some(INTERVALS[i].0), ..Default::default() }, cx);
+                }
+                cx.notify();
             },
         ))
+        .children(custom_interval)
         .child(help_text(tr(NATIVE_INTERVAL_HELP)));
 
     let keep = card_box()
@@ -681,6 +721,9 @@ fn console_rows_native(d: &SettingsPage) -> Vec<crate::console::list::Row> {
     } else {
         l.backup_path.clone()
     };
+    let preset_index = INTERVALS.iter().position(|(m, _)| *m == l.interval_minutes);
+    let mut interval_choices: Vec<SharedString> = INTERVALS.iter().map(|(_, x)| SharedString::from(tr(x))).collect();
+    interval_choices.push(SharedString::from(tr!("Custom…")));
     let mut rows = vec![
         Row::header(tr!("Save backups")),
         Row::choice("sv-mode", tr!("Back up saves"), vec![tr!("Automatic").into(), tr!("Manual").into(), tr!("Off").into()], mode_index),
@@ -688,14 +731,9 @@ fn console_rows_native(d: &SettingsPage) -> Vec<crate::console::list::Row> {
             .desc(tr!("Hide notifications when an automatic save backup succeeds.")),
         Row::toggle("sv-realtime-learning", tr!("Learn save locations while the game runs"), l.realtime_learning)
             .desc(tr!("Watch the game's folders for changes (inotify) in addition to comparing them before and after play.")),
-        Row::choice(
-            "sv-interval",
-            tr!("Also back up while playing"),
-            INTERVALS.iter().map(|(_, x)| SharedString::from(tr(x))).collect(),
-            INTERVALS.iter().position(|(m, _)| *m == l.interval_minutes).unwrap_or(0),
-        )
-        .enabled(l.any_auto_backup())
-        .desc(tr(NATIVE_INTERVAL_HELP)),
+        Row::choice("sv-interval", tr!("Also back up while playing"), interval_choices, preset_index.unwrap_or(INTERVALS.len()))
+            .enabled(l.any_auto_backup())
+            .desc(tr(NATIVE_INTERVAL_HELP)),
         Row::choice(
             "sv-keep-backups",
             tr!("Backups kept per game"),
@@ -705,6 +743,10 @@ fn console_rows_native(d: &SettingsPage) -> Vec<crate::console::list::Row> {
         .desc(tr(KEEP_BACKUPS_HELP)),
         Row::text("sv-folder", tr!("Backup folder"), folder).icon(Icon::FolderOpen),
     ];
+    if preset_index.is_none() {
+        let minutes = l.interval_minutes.map(|m| m.to_string()).unwrap_or_default();
+        rows.push(Row::text("sv-interval-minutes", tr!("Minutes"), minutes).enabled(l.any_auto_backup()));
+    }
     if let Some(e) = &l.last_error {
         rows.push(Row::info("sv-error", e.clone(), "").danger());
     }
@@ -787,6 +829,19 @@ fn console_apply_ludusavi(
     }
 }
 
+fn edit_interval_minutes(d: &mut SettingsPage, window: &mut Window, cx: &mut Context<SettingsPage>) {
+    let initial = d.settings.saves.interval_minutes.map(|m| m.to_string()).unwrap_or_default();
+    let title = tr!("Minutes").to_string();
+    d.console_osk(&title, &initial, window, cx, |d, text, window, cx| {
+        let Ok(minutes) = text.trim().parse::<u32>() else { return };
+        save(d, SavesSettingsPatch { interval_minutes: Some(Some(minutes)), ..Default::default() }, cx);
+        let stored = d.settings.saves.interval_minutes;
+        d.saves.interval_custom = !is_preset_interval(stored);
+        let text = stored.map(|m| m.to_string()).unwrap_or_default();
+        d.saves.interval_input.update(cx, |s, cx| s.set_value(text, window, cx));
+    });
+}
+
 fn console_apply_native(
     d: &mut SettingsPage,
     outcome: &crate::console::list::Outcome,
@@ -811,7 +866,12 @@ fn console_apply_native(
         Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "sv-interval" => {
             if let Some((m, _)) = INTERVALS.get(*index) {
                 save(d, SavesSettingsPatch { interval_minutes: Some(*m), ..Default::default() }, cx);
+            } else {
+                edit_interval_minutes(d, window, cx);
             }
+        }
+        Outcome::Activate(id) if id.as_ref() == "sv-interval-minutes" => {
+            edit_interval_minutes(d, window, cx);
         }
         Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "sv-keep-backups" => {
             if let Some(n) = KEEP_BACKUPS.get(*index) {

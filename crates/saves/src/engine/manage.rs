@@ -9,6 +9,8 @@ use super::manifest;
 pub enum ManageError {
     /// The backup was written by an old format and is read-only.
     ReadOnly,
+    /// The backup is only in a restore folder, not the backup folder, so it is read-only.
+    RestoreFolder,
     /// The backup's manifest is missing or unreadable.
     ManifestUnreadable,
     /// A filesystem operation failed.
@@ -18,6 +20,9 @@ pub enum ManageError {
 fn own(entry: &BackupEntry) -> Result<(), ManageError> {
     if entry.format != BackupFormat::Own {
         return Err(ManageError::ReadOnly);
+    }
+    if !entry.in_backup_root {
+        return Err(ManageError::RestoreFolder);
     }
     Ok(())
 }

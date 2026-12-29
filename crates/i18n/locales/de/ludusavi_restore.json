@@ -139,5 +139,7 @@
   "Path inside the chosen folder": "Pfad im gewählten Ordner",
   "Steam userdata": "Steam-Userdata",
   "Absolute path": "Absoluter Pfad",
-  "Enter a path for the save location.": "Gib einen Pfad für den Speicherort ein."
+  "Enter a path for the save location.": "Gib einen Pfad für den Speicherort ein.",
+  "Restore folder · read-only": "Wiederherstellungsordner · schreibgeschützt",
+  "Backups in restore folders are read-only.": "Backups in Wiederherstellungsordnern sind schreibgeschützt."
 }
