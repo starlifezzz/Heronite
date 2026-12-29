@@ -16,6 +16,9 @@ pub const FORMAT: u32 = 1;
 /// read-only and never taken as the newest backup of the engine).
 pub const WRITER: &str = "heronite-saves";
 pub const MANIFEST_NAME: &str = "manifest.json";
+/// Compression of a stored backup file (`ManifestFile.compression`); empty
+/// means the stored file is the original bytes.
+pub const COMPRESSION_GZIP: &str = "gzip";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ManifestFile {
@@ -31,6 +34,10 @@ pub struct ManifestFile {
     pub mtime_ns: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sha256: String,
+    /// How the stored file is compressed ([`COMPRESSION_GZIP`]); empty =
+    /// stored as-is. Manifests written before this field existed read as empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub compression: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -276,6 +283,116 @@ pub fn copy_file_hashing(src: &Path, dst: &Path) -> io::Result<(u64, String, u64
     Ok((total, hex(&hasher.finalize()), mtime_ns(&meta)))
 }
 
+/// Copies `src` to `dst` (creating parent folders) while hashing the
+/// original bytes. With `compress`, the stored file is gzip-compressed and
+/// returned as [`COMPRESSION_GZIP`] when that makes it smaller; otherwise
+/// the original bytes are stored and the compression is empty. Returns
+/// `(size, sha256 hex, mtime_ns of the source, compression)`.
+pub fn copy_file_hashing_compressed(src: &Path, dst: &Path, compress: bool) -> io::Result<(u64, String, u64, String)> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let meta = fs::metadata(src)?;
+    let mtime = mtime_ns(&meta);
+    if compress {
+        let mut input = fs::File::open(src)?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total = 0u64;
+        let written = {
+            let output = fs::File::create(dst)?;
+            let mut encoder = flate2::write::GzEncoder::new(output, flate2::Compression::default());
+            loop {
+                let n = input.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                encoder.write_all(&buf[..n])?;
+                total += n as u64;
+            }
+            let output = encoder.finish()?;
+            let len = output.metadata()?.len();
+            output.sync_all()?;
+            len
+        };
+        if written < total {
+            return Ok((total, hex(&hasher.finalize()), mtime, COMPRESSION_GZIP.to_owned()));
+        }
+    }
+    let mut input = fs::File::open(src)?;
+    let mut output = fs::File::create(dst)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    output.sync_all()?;
+    Ok((total, hex(&hasher.finalize()), mtime, String::new()))
+}
+
+/// SHA-256 of the original bytes of a stored file, decompressing it when
+/// `compression` is set.
+pub fn sha256_stored(path: &Path, compression: &str) -> io::Result<String> {
+    let file = fs::File::open(path)?;
+    let mut input: Box<dyn Read> = match compression {
+        "" => Box::new(file),
+        COMPRESSION_GZIP => Box::new(flate2::read::GzDecoder::new(io::BufReader::new(file))),
+        other => {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unsupported backup compression '{other}'")));
+        }
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+/// Writes the original bytes of the stored file `src` to `dst` (creating
+/// parent folders), decompressing it when `compression` is set. Returns
+/// `(size, sha256 hex)` of the original bytes.
+pub fn decode_stored_file(src: &Path, compression: &str, dst: &Path) -> io::Result<(u64, String)> {
+    let file = fs::File::open(src)?;
+    let mut input: Box<dyn Read> = match compression {
+        "" => Box::new(file),
+        COMPRESSION_GZIP => Box::new(flate2::read::GzDecoder::new(io::BufReader::new(file))),
+        other => {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("unsupported backup compression '{other}'")));
+        }
+    };
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut output = fs::File::create(dst)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    output.sync_all()?;
+    Ok((total, hex(&hasher.finalize())))
+}
+
 /// Writes bytes to `path` through a temporary file next to it.
 pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -381,7 +498,14 @@ mod tests {
             created: "2026-01-01T00:00:00.000Z".into(),
             mode: "auto".into(),
             roots,
-            files: vec![ManifestFile { root: "home".into(), rel: "save.sav".into(), size: 4, mtime_ns: 123, sha256: "abcd".into() }],
+            files: vec![ManifestFile {
+                root: "home".into(),
+                rel: "save.sav".into(),
+                size: 4,
+                mtime_ns: 123,
+                sha256: "abcd".into(),
+                compression: String::new(),
+            }],
             writer: WRITER.into(),
             comment: "before boss".into(),
             locked: true,
@@ -477,6 +601,52 @@ mod tests {
         assert_eq!(sha, sha256_bytes(b"source bytes"));
         assert_eq!(sha, sha256_file(&src).unwrap());
         assert_eq!(mtime, mtime_ns(&fs::metadata(&src).unwrap()));
+
+        let compressible = dir.path().join("compressible.sav");
+        let body = b"aaaa bbbb cccc dddd ".repeat(64);
+        fs::write(&compressible, &body).unwrap();
+        let stored = dir.path().join("stored.sav");
+        let (size, sha, mtime, compression) = copy_file_hashing_compressed(&compressible, &stored, true).unwrap();
+        assert_eq!(size, body.len() as u64);
+        assert_eq!(sha, sha256_bytes(&body));
+        assert_eq!(mtime, mtime_ns(&fs::metadata(&compressible).unwrap()));
+        assert_eq!(compression, COMPRESSION_GZIP);
+        assert!(fs::metadata(&stored).unwrap().len() < size, "the compressed file is smaller");
+        assert_eq!(sha256_stored(&stored, &compression).unwrap(), sha);
+        let decoded = dir.path().join("decoded.sav");
+        let (decoded_size, decoded_sha) = decode_stored_file(&stored, &compression, &decoded).unwrap();
+        assert_eq!((decoded_size, decoded_sha.as_str()), (size, sha.as_str()));
+        assert_eq!(fs::read(&decoded).unwrap(), body);
+
+        // A tiny file does not shrink, so it is stored as-is.
+        let tiny = dir.path().join("tiny.sav");
+        fs::write(&tiny, b"x").unwrap();
+        let plain = dir.path().join("stored-plain.sav");
+        let (size, sha, _, compression) = copy_file_hashing_compressed(&tiny, &plain, true).unwrap();
+        assert_eq!((size, compression.as_str()), (1, ""));
+        assert_eq!(sha, sha256_bytes(b"x"));
+        assert_eq!(fs::read(&plain).unwrap(), b"x");
+        assert_eq!(sha256_stored(&plain, "").unwrap(), sha);
+        assert!(copy_file_hashing_compressed(&tiny, &dir.path().join("off.sav"), false).unwrap().3.is_empty());
+
+        // Manifests without the field read as plain; damaged data is refused.
+        let old: ManifestFile = serde_json::from_str(r#"{"root":"home","rel":"a.sav","size":1,"mtime_ns":0,"sha256":"ab"}"#).unwrap();
+        assert_eq!(old.compression, "");
+        let entry = ManifestFile {
+            root: "home".into(),
+            rel: "a.sav".into(),
+            size: 1,
+            mtime_ns: 0,
+            sha256: "ab".into(),
+            compression: COMPRESSION_GZIP.into(),
+        };
+        assert!(serde_json::to_string(&entry).unwrap().contains("\"compression\":\"gzip\""));
+        let empty = ManifestFile { compression: String::new(), ..entry };
+        assert!(!serde_json::to_string(&empty).unwrap().contains("compression"));
+        assert_eq!(sha256_stored(&stored, "bzip2").unwrap_err().kind(), io::ErrorKind::InvalidData);
+        let corrupt = dir.path().join("corrupt.gz");
+        fs::write(&corrupt, b"not gzip").unwrap();
+        assert!(decode_stored_file(&corrupt, COMPRESSION_GZIP, &dir.path().join("broken")).is_err());
 
         assert_eq!(sha256_bytes(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(hex(&[0x00, 0x0f, 0xff]), "000fff");

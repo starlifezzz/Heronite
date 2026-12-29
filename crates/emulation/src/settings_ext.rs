@@ -160,6 +160,12 @@ pub struct SavesSettingsPatch {
     /// Backups kept per game (`0` = keep every backup).
     #[serde(default)]
     pub keep_backups: Option<u32>,
+    /// Total size of the kept backups per game in bytes (`0` = no limit).
+    #[serde(default)]
+    pub max_backup_bytes: Option<u64>,
+    /// Gzip-compress stored save files when that makes them smaller.
+    #[serde(default)]
+    pub compress_backups: Option<bool>,
     #[serde(default)]
     pub restore_paths: Option<Vec<String>>,
     #[serde(default)]
@@ -196,6 +202,12 @@ pub fn set_saves_settings(paths: &DataPaths, patch: &SavesSettingsPatch) -> Resu
     }
     if let Some(v) = patch.keep_backups {
         next.keep_backups = v;
+    }
+    if let Some(v) = patch.max_backup_bytes {
+        next.max_backup_bytes = v;
+    }
+    if let Some(v) = patch.compress_backups {
+        next.compress_backups = v;
     }
     if let Some(v) = patch.notify_only_on_failure {
         next.notify_only_on_failure = v;
@@ -572,6 +584,8 @@ mod tests {
             backup_path: Some("  /tmp/backups  ".into()),
             interval_minutes: Some(Some(1)),
             keep_backups: Some(10),
+            max_backup_bytes: Some(1_000_000_000),
+            compress_backups: Some(false),
             restore_paths: Some(vec![" /a ".into(), "".into(), "/b".into(), " /a".into(), "   ".into()]),
             notify_only_on_failure: Some(true),
             realtime_learning: Some(false),
@@ -581,6 +595,8 @@ mod tests {
         assert_eq!(eff.saves.backup_path, "/tmp/backups");
         assert_eq!(eff.saves.interval_minutes, Some(5));
         assert_eq!(eff.saves.keep_backups, 10);
+        assert_eq!(eff.saves.max_backup_bytes, 1_000_000_000);
+        assert!(!eff.saves.compress_backups);
         assert_eq!(eff.saves.restore_paths, vec!["/a".to_string(), "/b".to_string()]);
         assert!(eff.saves.notify_only_on_failure);
         assert!(!eff.saves.realtime_learning);
@@ -599,6 +615,8 @@ mod tests {
         assert!(eff.saves.notify_only_on_failure);
         assert!(!eff.saves.realtime_learning);
         assert_eq!(eff.saves.keep_backups, 10);
+        assert_eq!(eff.saves.max_backup_bytes, 1_000_000_000);
+        assert!(!eff.saves.compress_backups);
 
         // 0 turns the interval off; a missing interval keeps the current one.
         let eff = set_saves_settings(&paths, &SavesSettingsPatch { interval_minutes: Some(Some(0)), ..Default::default() }).unwrap();
@@ -618,9 +636,15 @@ mod tests {
         assert_eq!(eff.saves.backup_path, "");
         assert!(eff.saves.restore_paths.is_empty());
 
-        // 0 keeps every backup again.
-        let eff = set_saves_settings(&paths, &SavesSettingsPatch { keep_backups: Some(0), ..Default::default() }).unwrap();
+        // 0 keeps every backup again; 0 also clears the size limit.
+        let eff = set_saves_settings(
+            &paths,
+            &SavesSettingsPatch { keep_backups: Some(0), max_backup_bytes: Some(0), compress_backups: Some(true), ..Default::default() },
+        )
+        .unwrap();
         assert_eq!(eff.saves.keep_backups, 0);
+        assert_eq!(eff.saves.max_backup_bytes, 0);
+        assert!(eff.saves.compress_backups);
     }
 
     #[test]

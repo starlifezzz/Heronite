@@ -652,5 +652,9 @@
   "Backups kept per game": "Хранить резервных копий на игру",
   "Unlimited": "Без ограничений",
   "Keep last {n} backups": "Хранить последние {n} копий",
-  "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit.": "Старые копии сверх этого лимита удаляются после создания новой копии. Заблокированные копии никогда не удаляются и не учитываются в лимите."
+  "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit.": "Старые копии сверх этого лимита удаляются после создания новой копии. Заблокированные копии никогда не удаляются и не учитываются в лимите.",
+  "Compress backups": "Сжимать резервные копии",
+  "Gzip-compress each saved file when that makes it smaller; restoring decompresses it.": "Сжимает каждый сохранённый файл gzip, если это уменьшает его размер; при восстановлении файл распаковывается.",
+  "Backup size limit per game": "Лимит размера резервных копий на игру",
+  "Oldest backups are deleted once a game's backups exceed this size. Locked backups are not counted and the newest backup is always kept.": "Старейшие копии удаляются, когда резервные копии игры превышают этот размер. Заблокированные копии не учитываются, а новейшая копия сохраняется всегда."
 }

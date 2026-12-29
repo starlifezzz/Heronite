@@ -14,6 +14,10 @@ fn is_zero(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
 fn default_true() -> bool {
     true
 }
@@ -123,6 +127,15 @@ pub struct SavesSettings {
     /// Locked backups are never removed and do not count toward the limit.
     #[serde(skip_serializing_if = "is_zero")]
     pub keep_backups: u32,
+    /// Total size of the unlocked backups kept per game (the file sizes
+    /// recorded in their manifests), in bytes; `0` = no limit. When exceeded,
+    /// the oldest unlocked backups are removed first. The backup just written
+    /// and locked backups are never removed.
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub max_backup_bytes: u64,
+    /// Gzip-compress each stored save file when that makes it smaller.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub compress_backups: bool,
     /// Extra folders searched read-only for backups (old formats included).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub restore_paths: Vec<String>,
@@ -158,6 +171,8 @@ impl Default for SavesSettings {
             notify_only_on_failure: false,
             interval_minutes: None,
             keep_backups: 0,
+            max_backup_bytes: 0,
+            compress_backups: true,
             restore_paths: Vec::new(),
             realtime_learning: true,
             game_paths: IndexMap::new(),
@@ -325,6 +340,8 @@ mod tests {
             mode: "manual".into(),
             interval_minutes: Some(10),
             keep_backups: 10,
+            max_backup_bytes: 500_000_000,
+            compress_backups: false,
             ..Default::default()
         };
         let value = serde_json::to_value(&custom).unwrap();
@@ -332,6 +349,8 @@ mod tests {
         assert_eq!(value["mode"], "manual");
         assert_eq!(value["intervalMinutes"], 10);
         assert_eq!(value["keepBackups"], 10);
+        assert_eq!(value["maxBackupBytes"], 500_000_000);
+        assert_eq!(value["compressBackups"], serde_json::json!(false));
         let back: SavesSettings = serde_json::from_value(value).unwrap();
         assert_eq!(back, custom);
 
@@ -339,8 +358,12 @@ mod tests {
         assert!(value.get("realtimeLearning").is_none());
         assert!(value.get("intervalMinutes").is_none());
         assert!(value.get("keepBackups").is_none());
+        assert!(value.get("maxBackupBytes").is_none());
+        assert!(value.get("compressBackups").is_none());
         assert_eq!(value["mode"], "auto");
         assert_eq!(SavesSettings::default().keep_backups, 0);
+        assert_eq!(SavesSettings::default().max_backup_bytes, 0);
+        assert!(SavesSettings::default().compress_backups);
 
         let learned: LearnedSavePath = serde_json::from_str("{}").unwrap();
         assert_eq!(learned, LearnedSavePath::default());

@@ -517,6 +517,7 @@ mod list {
             size,
             mtime_ns: 0,
             sha256: String::new(),
+            compression: String::new(),
         };
         let own = manifest::Manifest {
             format: manifest::FORMAT,
@@ -1677,6 +1678,56 @@ mod restore {
         fs::create_dir_all(&backup).unwrap();
         let err = plan_restore(&env, &game, &entry(BackupFormat::Own, "b1", &backup)).unwrap_err();
         assert!(err.contains("manifest"), "{err}");
+    }
+
+    #[test]
+    fn a_compressed_backup_restores_the_original_bytes() {
+        use crate::saves::{apply_restore, list_backups, BACKUP_IN_FLIGHT_LOCK};
+        use crate::settings_ext::{set_saves_game_paths, set_saves_settings, SavesSettingsPatch};
+        use heronite_data::models::SavesPath;
+        use heronite_data::DataPaths;
+        use heronite_launch::probe::FakeProbe;
+        use heronite_saves::engine::backup::{backup_for_game, BackupReason};
+        use heronite_saves::engine::manifest;
+
+        let _serial = BACKUP_IN_FLIGHT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join("saves")).unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        let probe = FakeProbe::new(&home.to_string_lossy());
+        set_saves_game_paths(
+            &paths,
+            "sideload",
+            "g",
+            &[SavesPath { root: "home".into(), path: "saves".into(), extra: Default::default() }],
+        )
+        .unwrap();
+        set_saves_settings(
+            &paths,
+            &SavesSettingsPatch { backup_path: Some(dir.path().join("backups").to_string_lossy().into_owned()), ..Default::default() },
+        )
+        .unwrap();
+        let body = b"compressible save data ".repeat(64);
+        let save = home.join("saves/save.sav");
+        fs::write(&save, &body).unwrap();
+        let env = SavesEnv::new(&paths, &probe);
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let first = backup_for_game(&env, &game, BackupReason::Manual);
+        assert!(first.ran, "{first:?}");
+        let backup = list_backups(&env, &game).into_iter().next().expect("a backup");
+        let mf = manifest::read_manifest(&backup.path).unwrap();
+        assert_eq!(mf.files.len(), 1);
+        assert_eq!(mf.files[0].compression, manifest::COMPRESSION_GZIP, "default settings compress");
+        let stored = backup.path.join("home/saves/save.sav");
+        assert!(fs::metadata(&stored).unwrap().len() < body.len() as u64);
+
+        fs::write(&save, b"changed on disk").unwrap();
+        let plan = plan_restore(&env, &game, &backup).unwrap();
+        let outcome = apply_restore(&env, &game, &plan, &paths.save_restore_undo(), "g").unwrap();
+        assert_eq!(outcome.written, 1, "{outcome:?}");
+        assert!(outcome.failed.is_empty(), "{outcome:?}");
+        assert_eq!(fs::read(&save).unwrap(), body);
     }
 
     #[test]

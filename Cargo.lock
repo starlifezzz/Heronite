@@ -4195,6 +4195,7 @@ version = "2.5.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "flate2",
  "indexmap",
  "log",
  "notify",

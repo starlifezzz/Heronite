@@ -1,7 +1,7 @@
 //! Backing up one game: scan its saves, copy them into a dated backup
 //! folder with a `manifest.json`, record the last backup.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -206,7 +206,8 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     let dir = manifest::unique_backup_dir(&game_dir, mode, &stamp);
     fs::create_dir_all(&dir)?;
 
-    let written = write_backup(&dir, game, &roots, &files, mode, previous.as_ref());
+    let index = content_index(&game_dir, &dir);
+    let written = write_backup(&dir, game, &roots, &files, mode, previous.as_ref(), WriteOptions { compress: cfg.compress_backups, index });
     let WrittenBackup { manifest, failed } = match written {
         Ok(w) => w,
         Err(e) => {
@@ -241,7 +242,7 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
             failed.join("; ")
         );
     }
-    let pruned = retention::prune_game_backups(&game_dir, cfg.keep_backups, Some(&dir));
+    let pruned = retention::prune_game_backups(&game_dir, cfg.keep_backups, cfg.max_backup_bytes, Some(&dir));
     if !pruned.removed.is_empty() {
         log::info!("Removed {} old backup(s) of {} ({} bytes)", pruned.removed.len(), game.title, pruned.freed_bytes);
     }
@@ -254,8 +255,6 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
         ..Default::default()
     })
 }
-
-type Fingerprint = (u64, u64);
 
 pub fn newest_own_backup(game_dir: &Path, exclude: Option<&Path>) -> Option<(PathBuf, Manifest)> {
     let entries = fs::read_dir(game_dir).ok()?;
@@ -320,18 +319,104 @@ pub fn unchanged_from_previous(previous: Option<&(PathBuf, Manifest)>, files: &[
     seen > 0 && seen == old.len()
 }
 
-fn previous_fingerprints(prev: &(PathBuf, Manifest)) -> std::collections::HashMap<(String, String), (&str, Fingerprint)> {
-    let mut map = std::collections::HashMap::new();
-    for f in &prev.1.files {
-        if f.sha256.is_empty() {
-            continue;
-        }
-        let Some(rel) = manifest::stored_rel(&f.root, &f.rel) else { continue };
-        if prev.0.join(rel).is_file() {
-            map.insert((f.root.clone(), f.rel.clone()), (f.sha256.as_str(), (f.size, f.mtime_ns)));
+/// One stored copy of a file, possibly compressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCopy {
+    pub path: PathBuf,
+    /// [`manifest::COMPRESSION_GZIP`] or empty for plain storage.
+    pub compression: String,
+}
+
+/// Stored copies of a game's files by content SHA-256, so the same content is
+/// hard-linked instead of copied again. Every backup folder still holds its
+/// own path for each file, so it stays complete on its own.
+#[derive(Debug, Clone, Default)]
+pub struct ContentIndex(HashMap<String, StoredCopy>);
+
+impl ContentIndex {
+    fn copy_for(&self, sha256: &str) -> Option<&StoredCopy> {
+        self.0.get(sha256)
+    }
+
+    fn remove(&mut self, sha256: &str) {
+        self.0.remove(sha256);
+    }
+
+    fn remember(&mut self, sha256: &str, copy: StoredCopy) {
+        self.0.insert(sha256.to_owned(), copy);
+    }
+}
+
+/// Stored copies found in the own backups of `game_dir` (excluding
+/// `exclude`), newest backup first. A file in a backup folder that is missing
+/// is skipped; a damaged copy is caught when it is about to be reused.
+pub fn content_index(game_dir: &Path, exclude: &Path) -> ContentIndex {
+    let mut backups: Vec<(String, PathBuf, Manifest)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(game_dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let dir = entry.path();
+            if dir.as_path() == exclude || !dir.is_dir() {
+                continue;
+            }
+            let Some(m) = manifest::read_manifest(&dir) else { continue };
+            if !m.is_own() {
+                continue;
+            }
+            backups.push((m.created.clone(), dir, m));
         }
     }
-    map
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut index = ContentIndex::default();
+    for (_, dir, m) in backups {
+        for f in &m.files {
+            if f.sha256.is_empty() || index.copy_for(&f.sha256).is_some() {
+                continue;
+            }
+            let Some(rel) = manifest::stored_rel(&f.root, &f.rel) else { continue };
+            let path = dir.join(rel);
+            if path.is_file() {
+                index.remember(&f.sha256, StoredCopy { path, compression: f.compression.clone() });
+            }
+        }
+    }
+    index
+}
+
+/// Options of [`write_backup`].
+#[derive(Debug, Clone, Default)]
+pub struct WriteOptions {
+    /// Gzip-compress stored files when that makes them smaller.
+    pub compress: bool,
+    /// Copies stored by earlier backups, for hard-link deduplication.
+    pub index: ContentIndex,
+}
+
+/// Hard-links `src` to `dst` (a new file), falling back to a byte copy where
+/// hard links are unavailable (for example exFAT). Both keep the stored
+/// representation, compressed or plain, unchanged.
+fn link_or_copy_stored(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::hard_link(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => manifest::copy_file_hashing(src, dst).map(|_| ()),
+    }
+}
+
+/// Replaces `dst` with a hard link to `existing`. Returns false (leaving `dst`
+/// as it was) when hard links are unavailable.
+fn dedup_replace(existing: &Path, dst: &Path) -> bool {
+    let tmp = crate::util::fs::temp_sibling(dst);
+    if fs::hard_link(existing, &tmp).is_err() {
+        return false;
+    }
+    if crate::util::fs::replace_file(&tmp, dst).is_ok() {
+        true
+    } else {
+        let _ = fs::remove_file(&tmp);
+        false
+    }
 }
 
 /// One written backup folder: the manifest and the files that could not be
@@ -351,6 +436,7 @@ pub fn write_backup(
     files: &[scan::ScannedFile],
     mode: &str,
     previous: Option<&(PathBuf, Manifest)>,
+    options: WriteOptions,
 ) -> Result<WrittenBackup> {
     let mut manifest = Manifest {
         format: manifest::FORMAT,
@@ -364,7 +450,15 @@ pub fn write_backup(
         comment: String::new(),
         locked: false,
     };
-    let fingerprints = previous.map(previous_fingerprints);
+    let mut prev_files: HashMap<(String, String), &ManifestFile> = HashMap::new();
+    if let Some((_, prev_manifest)) = previous {
+        for pf in &prev_manifest.files {
+            if !pf.sha256.is_empty() {
+                prev_files.entry((pf.root.clone(), pf.rel.clone())).or_insert(pf);
+            }
+        }
+    }
+    let WriteOptions { compress, mut index } = options;
     let mut failed: Vec<String> = Vec::new();
     for f in files {
         let Some(rel) = manifest::stored_rel(&f.root, &f.rel) else {
@@ -373,30 +467,55 @@ pub fn write_backup(
             continue;
         };
         let dst = dir.join(&rel);
-        let reused: Option<(u64, String, u64)> = (|| {
+        // Same path, size and mtime as in the previous backup: verify its
+        // stored copy and hard-link it. Other unchanged content is caught by
+        // the content index after copying.
+        let reused: Option<(u64, String, u64, String)> = (|| {
             let (prev_dir, _) = previous?;
-            let (sha, (size, mtime_ns)) = fingerprints.as_ref()?.get(&(f.root.clone(), f.rel.clone()))?;
+            let pf = prev_files.get(&(f.root.clone(), f.rel.clone()))?;
             let src_meta = fs::metadata(&f.path).ok()?;
-            let now = (src_meta.len(), manifest::mtime_ns(&src_meta));
-            if now != (*size, *mtime_ns) {
+            if (src_meta.len(), manifest::mtime_ns(&src_meta)) != (pf.size, pf.mtime_ns) {
                 return None;
             }
-            let prev_rel = manifest::stored_rel(&f.root, &f.rel)?;
-            let (copied, copied_sha, _) = manifest::copy_file_hashing(&prev_dir.join(prev_rel), &dst).ok()?;
-            if copied == *size && copied_sha == *sha {
-                return Some((now.0, copied_sha, now.1));
+            let prev_path = prev_dir.join(&rel);
+            if !prev_path.is_file() {
+                return None;
             }
-            log::warn!("previous backup copy of {} does not match its manifest; copying the save again", f.path.display());
-            let _ = fs::remove_file(&dst);
-            None
+            match manifest::sha256_stored(&prev_path, &pf.compression) {
+                Ok(sha) if sha == pf.sha256 => {}
+                Ok(_) => {
+                    log::warn!("previous backup copy of {} does not match its manifest; copying the save again", f.path.display());
+                    return None;
+                }
+                Err(e) => {
+                    log::warn!("could not verify the previous backup copy of {}: {e}; copying the save again", f.path.display());
+                    return None;
+                }
+            }
+            link_or_copy_stored(&prev_path, &dst).ok()?;
+            Some((pf.size, pf.sha256.clone(), pf.mtime_ns, pf.compression.clone()))
         })();
-        let copied = match reused {
-            Some(v) => Ok(v),
-            None => manifest::copy_file_hashing(&f.path, &dst),
-        };
-        match copied {
-            Ok((size, sha256, mtime_ns)) => {
-                manifest.files.push(ManifestFile { root: f.root.clone(), rel: f.rel.clone(), size, mtime_ns, sha256 })
+        if let Some((size, sha256, mtime_ns, compression)) = reused {
+            index.remember(&sha256, StoredCopy { path: dst, compression: compression.clone() });
+            manifest.files.push(ManifestFile { root: f.root.clone(), rel: f.rel.clone(), size, mtime_ns, sha256, compression });
+            continue;
+        }
+        match manifest::copy_file_hashing_compressed(&f.path, &dst, compress) {
+            Ok((size, sha256, mtime_ns, mut compression)) => {
+                if let Some(existing) = index.copy_for(&sha256).cloned() {
+                    if existing.path != dst && existing.path.is_file() {
+                        match manifest::sha256_stored(&existing.path, &existing.compression) {
+                            Ok(sha) if sha == sha256 => {
+                                if dedup_replace(&existing.path, &dst) {
+                                    compression = existing.compression;
+                                }
+                            }
+                            _ => index.remove(&sha256),
+                        }
+                    }
+                }
+                index.remember(&sha256, StoredCopy { path: dst, compression: compression.clone() });
+                manifest.files.push(ManifestFile { root: f.root.clone(), rel: f.rel.clone(), size, mtime_ns, sha256, compression });
             }
             Err(e) => {
                 log::warn!("saving {}: could not copy {}: {e}", game.title, f.path.display());
@@ -553,12 +672,12 @@ mod tests {
 
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap().manifest;
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None, WriteOptions::default()).unwrap().manifest;
 
         let b2 = dir.path().join("b2");
         fs::create_dir_all(&b2).unwrap();
         let prev1 = (b1.clone(), m1.clone());
-        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev1)).unwrap().manifest;
+        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev1), WriteOptions::default()).unwrap().manifest;
         assert_eq!(m1.files.len(), 1);
         assert_eq!(m2.files.len(), 1);
         assert_eq!(m1.files[0].sha256, m2.files[0].sha256);
@@ -570,7 +689,7 @@ mod tests {
         let b3 = dir.path().join("b3");
         fs::create_dir_all(&b3).unwrap();
         let prev2 = (b2.clone(), m2.clone());
-        let m3 = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev2)).unwrap().manifest;
+        let m3 = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev2), WriteOptions::default()).unwrap().manifest;
         assert_ne!(m1.files[0].sha256, m3.files[0].sha256);
         assert_eq!(m3.files[0].sha256, manifest::sha256_bytes(b"world"));
     }
@@ -584,14 +703,14 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None).unwrap().manifest;
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None, WriteOptions::default()).unwrap().manifest;
         // The stored copy is corrupted while the manifest still carries its hash.
         fs::write(b1.join("home/save.sav"), b"bad").unwrap();
 
         let b2 = dir.path().join("b2");
         fs::create_dir_all(&b2).unwrap();
         let prev = (b1, m1.clone());
-        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev)).unwrap().manifest;
+        let m2 = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev), WriteOptions::default()).unwrap().manifest;
         assert_eq!(fs::read(b2.join("home/save.sav")).unwrap(), b"hello");
         assert_eq!(m2.files[0].sha256, m1.files[0].sha256);
     }
@@ -624,7 +743,7 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "auto", None).unwrap().manifest;
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "auto", None, WriteOptions::default()).unwrap().manifest;
         let prev = (b1.clone(), m1.clone());
 
         assert!(unchanged_from_previous(Some(&prev), &[scanned(&src)]));
@@ -673,7 +792,9 @@ mod tests {
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
         let b1 = dir.path().join("b1");
         fs::create_dir_all(&b1).unwrap();
-        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src), noise_scanned, crash_scanned], "auto", None).unwrap().manifest;
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src), noise_scanned, crash_scanned], "auto", None, WriteOptions::default())
+            .unwrap()
+            .manifest;
         assert_eq!(m1.files.len(), 3);
         assert!(unchanged_from_previous(Some(&(b1, m1)), &[scanned(&src)]));
     }
@@ -705,7 +826,7 @@ mod tests {
 
         let out = dir.path().join("out-unsafe");
         fs::create_dir_all(&out).unwrap();
-        let err = write_backup(&out, &game, &roots, &[unsafe_file], "manual", None).unwrap_err();
+        let err = write_backup(&out, &game, &roots, &[unsafe_file], "manual", None, WriteOptions::default()).unwrap_err();
         assert!(err.to_string().contains("unsafe path"), "{err}");
         assert!(!out.join("manifest.json").exists(), "a refused backup gets no manifest");
         assert!(!out.parent().unwrap().join("escape.sav").exists());
@@ -714,12 +835,89 @@ mod tests {
         missing_file.rel = "missing.sav".into();
         let out = dir.path().join("out-partial");
         fs::create_dir_all(&out).unwrap();
-        let written = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None).unwrap();
+        let written = write_backup(&out, &game, &roots, &[scanned(&src), missing_file], "manual", None, WriteOptions::default()).unwrap();
         assert_eq!(written.manifest.files.len(), 1, "the file that could be copied is kept");
         assert_eq!(written.failed.len(), 1);
         assert!(written.failed[0].contains("missing.sav"), "{:?}", written.failed);
         assert!(out.join("manifest.json").is_file(), "the partial backup keeps its manifest");
         assert!(out.join("home/save.sav").is_file());
+    }
+
+    #[test]
+    fn backups_compress_stored_files_when_smaller() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("save.sav");
+        let body = b"compressible save data ".repeat(64);
+        fs::write(&src, &body).unwrap();
+        let roots = roots(dir.path());
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let compress = WriteOptions { compress: true, index: ContentIndex::default() };
+        let b = dir.path().join("b");
+        fs::create_dir_all(&b).unwrap();
+        let m = write_backup(&b, &game, &roots, &[scanned(&src)], "manual", None, compress.clone()).unwrap().manifest;
+        assert_eq!(m.files.len(), 1);
+        assert_eq!(m.files[0].compression, manifest::COMPRESSION_GZIP);
+        assert_eq!(m.files[0].sha256, manifest::sha256_bytes(&body));
+        assert_eq!(m.files[0].size, body.len() as u64);
+        let stored = b.join("home/save.sav");
+        assert!(fs::metadata(&stored).unwrap().len() < body.len() as u64, "compressed when smaller");
+        assert_eq!(manifest::sha256_stored(&stored, &m.files[0].compression).unwrap(), m.files[0].sha256);
+
+        // An unchanged copy of the previous backup keeps its compression.
+        let b2 = dir.path().join("b2");
+        fs::create_dir_all(&b2).unwrap();
+        let prev = (b.clone(), m.clone());
+        let reused = write_backup(&b2, &game, &roots, &[scanned(&src)], "manual", Some(&prev), compress).unwrap().manifest;
+        assert_eq!(reused.files[0].compression, manifest::COMPRESSION_GZIP);
+        assert_eq!(reused.files[0].sha256, m.files[0].sha256);
+        assert!(b2.join("home/save.sav").is_file());
+        assert_eq!(manifest::sha256_stored(&b2.join("home/save.sav"), &reused.files[0].compression).unwrap(), m.files[0].sha256);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identical_content_is_hard_linked_across_backups_and_paths() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let game_dir = dir.path().join("Game [g]");
+        fs::create_dir_all(&game_dir).unwrap();
+        let src = dir.path().join("save.sav");
+        let body = b"compressible save data ".repeat(64);
+        fs::write(&src, &body).unwrap();
+        let roots = roots(dir.path());
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+
+        let b1 = game_dir.join("20260101T000000Z");
+        fs::create_dir_all(&b1).unwrap();
+        let compress = WriteOptions { compress: true, index: ContentIndex::default() };
+        let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None, compress.clone()).unwrap().manifest;
+        assert_eq!(m1.files[0].compression, manifest::COMPRESSION_GZIP);
+
+        // A different path with the same bytes in a new backup is hard-linked
+        // to the stored file of the earlier backup.
+        let other = dir.path().join("other.sav");
+        fs::write(&other, &body).unwrap();
+        let mut other_scanned = scanned(&other);
+        other_scanned.rel = "other.sav".into();
+        let b2 = game_dir.join("20260102T000000Z");
+        fs::create_dir_all(&b2).unwrap();
+        let index = content_index(&game_dir, &b2);
+        let m2 =
+            write_backup(&b2, &game, &roots, &[other_scanned], "manual", None, WriteOptions { compress: true, index }).unwrap().manifest;
+        assert_eq!(m2.files[0].compression, manifest::COMPRESSION_GZIP);
+        assert_eq!(m2.files[0].sha256, m1.files[0].sha256);
+        let p1 = b1.join("home/save.sav");
+        let p2 = b2.join("home/other.sav");
+        assert_eq!(fs::metadata(&p1).unwrap().ino(), fs::metadata(&p2).unwrap().ino(), "same content is hard-linked");
+        assert_eq!(fs::metadata(&p1).unwrap().nlink(), 2);
+
+        // Deleting the first backup keeps the second copy intact.
+        fs::remove_dir_all(&b1).unwrap();
+        assert_eq!(manifest::sha256_stored(&p2, &m2.files[0].compression).unwrap(), m2.files[0].sha256);
+        let decoded = dir.path().join("decoded.sav");
+        assert_eq!(manifest::decode_stored_file(&p2, &m2.files[0].compression, &decoded).unwrap().1, m2.files[0].sha256);
+        assert_eq!(fs::read(&decoded).unwrap(), body);
     }
 
     #[test]

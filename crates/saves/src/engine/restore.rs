@@ -107,8 +107,9 @@ pub enum RestoreStatus {
 /// Where one file's bytes come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SourceRef {
-    /// A file inside the backup folder (`manifest` / old script layout).
-    Stored(PathBuf),
+    /// A file inside the backup folder (`manifest` / old script layout),
+    /// and its compression (`""` for plain).
+    Stored { path: PathBuf, compression: String },
     /// A file of an old Ludusavi backup (zip entry or unpacked folder).
     Legacy { backup: legacy::LegacyBackup, file: legacy::LegacyFile },
 }
@@ -324,7 +325,7 @@ pub fn plan_from_manifest(mf: &Manifest, dir: &Path, entry: &BackupEntry, target
             sha256: f.sha256.clone(),
             status,
             selected: true,
-            source: SourceRef::Stored(dir.join(stored)),
+            source: SourceRef::Stored { path: dir.join(stored), compression: f.compression.clone() },
         });
     }
     RestorePlan { backup: entry.clone(), target: target.clone(), files, unresolved }
@@ -379,8 +380,8 @@ pub fn plan_restore(host: &dyn SavesHost, game: &SavesGame, entry: &BackupEntry)
     }
 }
 
-fn verify_stored_file(src: &Path, tmp: &Path, expected_size: u64, expected_sha256: &str) -> io::Result<()> {
-    let (size, sha256, _) = manifest::copy_file_hashing(src, tmp)?;
+fn verify_stored_file(src: &Path, compression: &str, tmp: &Path, expected_size: u64, expected_sha256: &str) -> io::Result<()> {
+    let (size, sha256) = manifest::decode_stored_file(src, compression, tmp)?;
     if size != expected_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -419,7 +420,7 @@ fn write_planned(f: &PlannedFile) -> io::Result<()> {
     let tmp = crate::util::fs::temp_sibling(dst);
     let written = (|| {
         match &f.source {
-            SourceRef::Stored(src) => verify_stored_file(src, &tmp, f.size, &f.sha256)?,
+            SourceRef::Stored { path, compression } => verify_stored_file(path, compression, &tmp, f.size, &f.sha256)?,
             SourceRef::Legacy { backup, file } => extract_verified_legacy_file(backup, file, &tmp)?,
         }
         crate::util::fs::replace_file(&tmp, dst)
@@ -516,7 +517,7 @@ fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile
             let stored = manifest::stored_rel(root, rel).ok_or_else(|| format!("unsafe save path {root}:{rel}"))?;
             let (size, sha256, mtime_ns) =
                 manifest::copy_file_hashing(&f.target, &dir.join(stored)).map_err(|e| format!("copying {}: {e}", f.target.display()))?;
-            saved.push(ManifestFile { root: root.clone(), rel: rel.clone(), size, mtime_ns, sha256 });
+            saved.push(ManifestFile { root: root.clone(), rel: rel.clone(), size, mtime_ns, sha256, compression: String::new() });
         }
         let manifest = Manifest {
             format: manifest::FORMAT,
@@ -803,6 +804,7 @@ mod tests {
             size: bytes.len() as u64,
             mtime_ns: 0,
             sha256: manifest::sha256_bytes(bytes),
+            compression: String::new(),
         }
     }
 
@@ -1310,6 +1312,43 @@ mod tests {
         assert_eq!(outcome.written, 1);
         assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
         assert_eq!(fs::read(home.join("save.sav")).unwrap(), b"new-bytes");
+    }
+
+    #[test]
+    fn compressed_backup_files_are_decompressed_and_verified() {
+        let _serial = in_flight_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup");
+        let home = dir.path().join("home");
+        fs::create_dir_all(backup.join("home")).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let body = b"compressible save data ".repeat(64);
+        let src = dir.path().join("src.sav");
+        fs::write(&src, &body).unwrap();
+        let stored = backup.join("home/save.sav");
+        let (size, sha, _, compression) = manifest::copy_file_hashing_compressed(&src, &stored, true).unwrap();
+        assert_eq!(compression, manifest::COMPRESSION_GZIP);
+        assert!(fs::metadata(&stored).unwrap().len() < size);
+        let file = manifest::ManifestFile { root: "home".into(), rel: "save.sav".into(), size, mtime_ns: 0, sha256: sha, compression };
+        let mf = Manifest { format: manifest::FORMAT, files: vec![file], ..Default::default() };
+        let target = RestoreTarget { home: Some(home.clone()), ..Default::default() };
+        let plan = plan_from_manifest(&mf, &backup, &entry(BackupFormat::Own, "b1", &backup), &target);
+        assert_eq!(plan.files.len(), 1);
+
+        // A damaged compressed file is refused without touching the target.
+        fs::write(&stored, b"not gzip at all").unwrap();
+        let outcome = apply_restore(&plan, &dir.path().join("undo1"), "deadcell", None).unwrap();
+        assert_eq!(outcome.written, 0, "{outcome:?}");
+        assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+        assert!(!home.join("save.sav").exists());
+        assert!(no_temp_files(&home));
+
+        // The intact compressed copy restores the original bytes.
+        manifest::copy_file_hashing_compressed(&src, &stored, true).unwrap();
+        let outcome = apply_restore(&plan, &dir.path().join("undo2"), "deadcell", None).unwrap();
+        assert_eq!(outcome.written, 1, "{outcome:?}");
+        assert!(outcome.failed.is_empty(), "{outcome:?}");
+        assert_eq!(fs::read(home.join("save.sav")).unwrap(), body);
     }
 
     #[test]

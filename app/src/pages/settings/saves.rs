@@ -44,6 +44,19 @@ fn interval_label(minutes: Option<u32>) -> String {
 /// Backups kept per game (`0` = keep every backup).
 const KEEP_BACKUPS: [u32; 5] = [0, 5, 10, 20, 50];
 
+/// Per-game backup size limit in bytes (`0` = no limit).
+const MAX_BACKUP_BYTES: [u64; 6] = [0, 100_000_000, 500_000_000, 1_000_000_000, 2_000_000_000, 5_000_000_000];
+
+fn max_backup_bytes_label(bytes: u64) -> SharedString {
+    if bytes == 0 {
+        tr!("Unlimited").into()
+    } else if bytes % 1_000_000_000 == 0 {
+        format!("{} GB", bytes / 1_000_000_000).into()
+    } else {
+        format!("{} MB", bytes / 1_000_000).into()
+    }
+}
+
 fn keep_label(keep: u32) -> SharedString {
     if keep == 0 {
         tr!("Unlimited").into()
@@ -80,6 +93,7 @@ pub struct State {
     compression_open: bool,
     interval_open: bool,
     keep_open: bool,
+    max_size_open: bool,
 }
 
 impl State {
@@ -131,6 +145,7 @@ impl State {
             compression_open: false,
             interval_open: crate::env::flag("HERONITE_DEBUG_SAVES_INTERVAL_OPEN"),
             keep_open: false,
+            max_size_open: false,
         }
     }
 
@@ -489,6 +504,12 @@ const KEEP_BACKUPS_HELP: &str = n_!(
     "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit."
 );
 
+const COMPRESS_BACKUPS_HELP: &str = n_!("Gzip-compress each saved file when that makes it smaller; restoring decompresses it.");
+
+const MAX_BACKUP_BYTES_HELP: &str = n_!(
+    "Oldest backups are deleted once a game's backups exceed this size. Locked backups are not counted and the newest backup is always kept."
+);
+
 fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<SettingsPage>) -> AnyElement {
     let l = d.settings.saves.clone();
     let mode = l.mode();
@@ -541,6 +562,12 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
         let on = !d.settings.saves.realtime_learning;
         save(d, SavesSettingsPatch { realtime_learning: Some(on), ..Default::default() }, cx);
     }));
+
+    let compress = toggle_row("saves-compress-backups", tr!("Compress backups"), Some(tr(COMPRESS_BACKUPS_HELP)), l.compress_backups)
+        .on_click(cx.listener(|d, _, _, cx| {
+            let on = !d.settings.saves.compress_backups;
+            save(d, SavesSettingsPatch { compress_backups: Some(on), ..Default::default() }, cx);
+        }));
 
     let any_auto = l.any_auto_backup();
     let interval_value = if d.saves.interval_custom && l.interval_minutes.is_none() {
@@ -605,7 +632,25 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
                 save(d, SavesSettingsPatch { keep_backups: Some(KEEP_BACKUPS[i]), ..Default::default() }, cx);
             },
         ))
-        .child(help_text(tr(KEEP_BACKUPS_HELP)));
+        .child(select_field(
+            "saves-max-backup-bytes",
+            Some(tr!("Backup size limit per game")),
+            max_backup_bytes_label(l.max_backup_bytes),
+            false,
+            d.saves.max_size_open,
+            MAX_BACKUP_BYTES.iter().map(|n| (max_backup_bytes_label(*n), *n == l.max_backup_bytes)).collect(),
+            cx,
+            |d: &mut SettingsPage, _, cx| {
+                d.saves.max_size_open = !d.saves.max_size_open;
+                cx.notify();
+            },
+            |d: &mut SettingsPage, i, _, cx| {
+                d.saves.max_size_open = false;
+                save(d, SavesSettingsPatch { max_backup_bytes: Some(MAX_BACKUP_BYTES[i]), ..Default::default() }, cx);
+            },
+        ))
+        .child(help_text(tr(KEEP_BACKUPS_HELP)))
+        .child(help_text(tr(MAX_BACKUP_BYTES_HELP)));
 
     let mut last = match &l.last_backup_at {
         Some(at) => tr!("Last save backup: {when}", when = format_time(at)),
@@ -628,7 +673,12 @@ fn render_native(d: &mut SettingsPage, _window: &mut Window, cx: &mut Context<Se
             ))),
         )
         .child(card_box().py(px(12.)).gap(px(8.)).child(modes))
-        .child(div().mt(px(10.)).child(card([notify.into_any_element(), folder.into_any_element(), realtime.into_any_element()])))
+        .child(div().mt(px(10.)).child(card([
+            notify.into_any_element(),
+            folder.into_any_element(),
+            realtime.into_any_element(),
+            compress.into_any_element(),
+        ])))
         .child(div().mt(px(10.)).child(interval))
         .child(div().mt(px(10.)).child(keep))
         .child(div().mt(px(12.)).mx(px(6.)).child(meta_text(last)))
@@ -741,6 +791,14 @@ fn console_rows_native(d: &SettingsPage) -> Vec<crate::console::list::Row> {
             KEEP_BACKUPS.iter().position(|n| *n == l.keep_backups).unwrap_or(0),
         )
         .desc(tr(KEEP_BACKUPS_HELP)),
+        Row::choice(
+            "sv-max-backup-bytes",
+            tr!("Backup size limit per game"),
+            MAX_BACKUP_BYTES.iter().map(|n| max_backup_bytes_label(*n)).collect(),
+            MAX_BACKUP_BYTES.iter().position(|n| *n == l.max_backup_bytes).unwrap_or(0),
+        )
+        .desc(tr(MAX_BACKUP_BYTES_HELP)),
+        Row::toggle("sv-compress-backups", tr!("Compress backups"), l.compress_backups).desc(tr(COMPRESS_BACKUPS_HELP)),
         Row::text("sv-folder", tr!("Backup folder"), folder).icon(Icon::FolderOpen),
     ];
     if preset_index.is_none() {
@@ -877,6 +935,14 @@ fn console_apply_native(
             if let Some(n) = KEEP_BACKUPS.get(*index) {
                 save(d, SavesSettingsPatch { keep_backups: Some(*n), ..Default::default() }, cx);
             }
+        }
+        Outcome::Changed(id, Value::Choice { index, .. }) if id.as_ref() == "sv-max-backup-bytes" => {
+            if let Some(n) = MAX_BACKUP_BYTES.get(*index) {
+                save(d, SavesSettingsPatch { max_backup_bytes: Some(*n), ..Default::default() }, cx);
+            }
+        }
+        Outcome::Changed(id, Value::Toggle(on)) if id.as_ref() == "sv-compress-backups" => {
+            save(d, SavesSettingsPatch { compress_backups: Some(*on), ..Default::default() }, cx);
         }
         Outcome::Activate(id) if id.as_ref() == "sv-folder" => {
             let home = crate::env::home().unwrap_or_default();

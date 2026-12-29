@@ -652,5 +652,9 @@
   "Backups kept per game": "Aufbewahrte Backups pro Spiel",
   "Unlimited": "Unbegrenzt",
   "Keep last {n} backups": "Letzte {n} Backups behalten",
-  "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit.": "Ältere Backups über dieses Limit hinaus werden nach einem neuen Backup gelöscht. Gesperrte Backups werden nie gelöscht und zählen nicht zum Limit."
+  "Older backups beyond this limit are deleted after a new backup. Locked backups are never deleted and do not count toward the limit.": "Ältere Backups über dieses Limit hinaus werden nach einem neuen Backup gelöscht. Gesperrte Backups werden nie gelöscht und zählen nicht zum Limit.",
+  "Compress backups": "Backups komprimieren",
+  "Gzip-compress each saved file when that makes it smaller; restoring decompresses it.": "Jede gespeicherte Datei mit Gzip komprimieren, wenn sie dadurch kleiner wird; beim Wiederherstellen wird sie entpackt.",
+  "Backup size limit per game": "Backup-Größenlimit pro Spiel",
+  "Oldest backups are deleted once a game's backups exceed this size. Locked backups are not counted and the newest backup is always kept.": "Die ältesten Backups werden gelöscht, sobald die Backups eines Spiels diese Größe überschreiten. Gesperrte Backups zählen nicht mit, und das neueste Backup bleibt immer erhalten."
 }
