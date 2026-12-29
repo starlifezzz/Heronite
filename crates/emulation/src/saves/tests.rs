@@ -82,11 +82,17 @@ mod backup {
         assert_eq!(recorded.last_backup_path.as_deref(), first.backup_path.as_deref());
         assert_eq!(recorded.last_backup_at, Some(manifest.created.clone()));
         assert_eq!(recorded.last_error, None);
+        let per_game = recorded.last_backup_for("sideload", "g").expect("the game's last backup is recorded");
+        assert_eq!(per_game.at, manifest.created);
+        assert_eq!(per_game.game, "Game");
+        assert_eq!(Some(per_game.path.as_str()), first.backup_path.as_deref());
 
         // Manual backups do not skip an unchanged scan.
         let second = backup_for_game(&env, &game, BackupReason::Manual);
         assert!(second.ran, "{second:?}");
         assert_ne!(second.backup_path, first.backup_path);
+        let recorded = settings::load(&paths).unwrap().saves;
+        assert_eq!(recorded.last_backup_for("sideload", "g").map(|b| b.path.as_str()), second.backup_path.as_deref());
     }
 
     #[test]
@@ -303,6 +309,7 @@ mod backup {
         let recorded = settings::load(&paths).unwrap().saves;
         assert_eq!(recorded.last_backup_path.as_deref(), Some(path.as_str()));
         assert_eq!(recorded.last_error, None, "a partial backup is still recorded as saved");
+        assert_eq!(recorded.last_backup_for("sideload", "g").map(|b| b.path.as_str()), Some(path.as_str()));
 
         // When every file fails, nothing is kept and the error is recorded.
         fs::remove_dir_all(dir.path().join("backups")).unwrap();
@@ -326,6 +333,11 @@ mod backup {
         let recorded = settings::load(&paths).unwrap().saves;
         assert_eq!(recorded.last_error, Some(error));
         assert_eq!(recorded.last_backup_path.as_deref(), Some(path.as_str()), "a failed attempt keeps the old success record");
+        assert_eq!(
+            recorded.last_backup_for("sideload", "g").map(|b| b.path.as_str()),
+            Some(path.as_str()),
+            "a failed attempt keeps the old success record per game"
+        );
     }
 
     #[test]

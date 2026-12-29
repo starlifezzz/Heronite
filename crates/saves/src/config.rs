@@ -23,7 +23,7 @@ fn default_true() -> bool {
 }
 
 /// The host's key for a game: `"runner:appName"`.
-fn game_key(runner: &str, app_name: &str) -> String {
+pub fn game_key(runner: &str, app_name: &str) -> String {
     format!("{runner}:{app_name}")
 }
 
@@ -66,6 +66,23 @@ pub struct SavesPath {
     pub root: String,
     /// Subpath inside the root (empty = the whole root), or the full path for `absolute`.
     #[serde(default)]
+    pub path: String,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// The latest successful backup recorded for one game.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameLastBackup {
+    /// ISO time of the backup.
+    #[serde(default)]
+    pub at: String,
+    /// Game title when it was backed up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub game: String,
+    /// Folder of the backup.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
     #[serde(flatten)]
     pub extra: Extra,
@@ -149,6 +166,9 @@ pub struct SavesSettings {
     /// Per-game save locations learned from snapshot diffs (`runner:appName` -> paths).
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub learned: IndexMap<String, Vec<LearnedSavePath>>,
+    /// Latest successful backup of each game (`runner:appName`).
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub last_backups: IndexMap<String, GameLastBackup>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_backup_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,6 +197,7 @@ impl Default for SavesSettings {
             realtime_learning: true,
             game_paths: IndexMap::new(),
             learned: IndexMap::new(),
+            last_backups: IndexMap::new(),
             last_backup_at: None,
             last_backup_game: None,
             last_backup_path: None,
@@ -241,6 +262,11 @@ impl SavesSettings {
     /// The save locations learned for a game.
     pub fn learned_for(&self, runner: &str, app_name: &str) -> &[LearnedSavePath] {
         self.learned.get(&game_key(runner, app_name)).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The latest successful backup recorded for a game.
+    pub fn last_backup_for(&self, runner: &str, app_name: &str) -> Option<&GameLastBackup> {
+        self.last_backups.get(&game_key(runner, app_name))
     }
 
     /// A learned location is used automatically after two sessions or when an
@@ -329,11 +355,25 @@ mod tests {
         assert!(s.realtime_learning);
         assert!(s.game_paths_for("sideload", "g").is_none());
         assert!(s.learned_for("sideload", "g").is_empty());
+        assert!(s.last_backup_for("sideload", "g").is_none());
 
         let parsed: SavesSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, SavesSettings::default());
         assert!(parsed.realtime_learning);
         assert_eq!(parsed.mode, "auto");
+
+        let mut with_last = SavesSettings::default();
+        with_last.last_backups.insert(
+            "sideload:g".into(),
+            GameLastBackup { at: "2026-01-01T00:00:00.000Z".into(), game: "Game".into(), path: "/backups/g".into(), ..Default::default() },
+        );
+        let value = serde_json::to_value(&with_last).unwrap();
+        assert_eq!(value["lastBackups"]["sideload:g"]["at"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(value["lastBackups"]["sideload:g"]["game"], "Game");
+        assert_eq!(value["lastBackups"]["sideload:g"]["path"], "/backups/g");
+        let back: SavesSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(back, with_last);
+        assert_eq!(back.last_backup_for("sideload", "g").map(|b| b.game.as_str()), Some("Game"));
 
         let custom = SavesSettings {
             realtime_learning: false,
@@ -360,6 +400,7 @@ mod tests {
         assert!(value.get("keepBackups").is_none());
         assert!(value.get("maxBackupBytes").is_none());
         assert!(value.get("compressBackups").is_none());
+        assert!(value.get("lastBackups").is_none());
         assert_eq!(value["mode"], "auto");
         assert_eq!(SavesSettings::default().keep_backups, 0);
         assert_eq!(SavesSettings::default().max_backup_bytes, 0);

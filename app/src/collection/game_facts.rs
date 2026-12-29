@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -212,15 +212,23 @@ impl CollectionView {
                     } else {
                         // Viewing a game's backups does not depend on its automatic
                         // backup being on: the row is also the way into them.
-                        let probe = SystemProbe;
-                        let env = SavesEnv::new(&paths, &probe);
-                        let saves_game = SavesGame {
-                            app_name: game.app_name.clone(),
-                            title: game.title.clone(),
-                            runner: game.runner.clone(),
-                            steam_app_id: known_steam.clone(),
-                        };
-                        match list_backups(&env, &saves_game).into_iter().find_map(|b| backup_when(&b.when)) {
+                        let recorded = loaded
+                            .as_ref()
+                            .and_then(|s| s.saves.last_backup_for(&game.runner, &game.app_name))
+                            .filter(|b| b.path.is_empty() || Path::new(&b.path).is_dir())
+                            .and_then(|b| backup_when(&b.at));
+                        let at = recorded.or_else(|| {
+                            let probe = SystemProbe;
+                            let env = SavesEnv::new(&paths, &probe);
+                            let saves_game = SavesGame {
+                                app_name: game.app_name.clone(),
+                                title: game.title.clone(),
+                                runner: game.runner.clone(),
+                                steam_app_id: known_steam.clone(),
+                            };
+                            list_backups(&env, &saves_game).into_iter().find_map(|b| backup_when(&b.when))
+                        });
+                        match at {
                             Some(at) => Backup::At(at),
                             None => Backup::Never,
                         }

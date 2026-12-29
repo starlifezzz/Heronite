@@ -14,7 +14,7 @@ use super::manifest::{self, Manifest, ManifestFile};
 use super::retention;
 use super::roots::{self, GameRoots};
 use super::scan;
-use crate::config::SavesMode;
+use crate::config::{game_key, SavesMode};
 use crate::host::{BackupRecord, SavesHost};
 
 pub const SKIP_SESSION_SECONDS: u64 = 5;
@@ -224,6 +224,7 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
 
     let path_string = dir.to_string_lossy().into_owned();
     if let Err(e) = host.record_saves_backup(&BackupRecord {
+        key: Some(game_key(&game.runner, &game.app_name)),
         at: Some(manifest.created.clone()),
         game: Some(game.title.clone()),
         path: Some(path_string.clone()),

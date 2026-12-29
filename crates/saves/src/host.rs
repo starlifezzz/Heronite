@@ -35,6 +35,8 @@ pub struct SteamData {
 /// Outcome of a save backup to record in the host's settings/status.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupRecord {
+    /// The game the backup belongs to (`runner:appName`).
+    pub key: Option<String>,
     pub at: Option<String>,
     pub game: Option<String>,
     pub path: Option<String>,

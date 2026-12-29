@@ -4,8 +4,8 @@ use anyhow::Result;
 
 use crate::json_store;
 use crate::models::{
-    BackgroundSettings, BackupSettings, CollectionSettingsFile, LearnedSavePath, LudusaviSettings, MetadataSettings, SavesGamePaths,
-    SavesMode, SavesPath, SavesSettings, ScreenshotsSettings, SourcePrefs, StoreConfigFile,
+    BackgroundSettings, BackupSettings, CollectionSettingsFile, GameLastBackup, LearnedSavePath, LudusaviSettings, MetadataSettings,
+    SavesGamePaths, SavesMode, SavesPath, SavesSettings, ScreenshotsSettings, SourcePrefs, StoreConfigFile,
 };
 use crate::num::{js_round, JsNum};
 use crate::paths::DataPaths;
@@ -375,6 +375,7 @@ pub fn normalize_saves(raw: Option<&SavesSettings>, legacy: Option<&LudusaviSett
                 realtime_learning: true,
                 game_paths: IndexMap::new(),
                 learned: IndexMap::new(),
+                last_backups: IndexMap::new(),
                 last_backup_at: l.last_backup_at.clone(),
                 last_backup_game: l.last_backup_game.clone(),
                 last_backup_path: l.last_backup_path.clone(),
@@ -444,6 +445,23 @@ pub fn normalize_saves(raw: Option<&SavesSettings>, legacy: Option<&LudusaviSett
             learned.insert(key.clone(), kept);
         }
     }
+    let mut last_backups: IndexMap<String, GameLastBackup> = IndexMap::new();
+    for (key, entry) in &raw.last_backups {
+        let key = key.trim();
+        let at = entry.at.trim();
+        if key.is_empty() || at.is_empty() {
+            continue;
+        }
+        last_backups.insert(
+            key.to_owned(),
+            GameLastBackup {
+                at: at.to_owned(),
+                game: entry.game.trim().to_owned(),
+                path: entry.path.trim().to_owned(),
+                extra: entry.extra.clone(),
+            },
+        );
+    }
     SavesSettings {
         mode: SavesMode::parse(&raw.mode).as_str().to_owned(),
         backup_path: raw.backup_path.trim().to_owned(),
@@ -458,6 +476,7 @@ pub fn normalize_saves(raw: Option<&SavesSettings>, legacy: Option<&LudusaviSett
         realtime_learning: raw.realtime_learning,
         game_paths,
         learned,
+        last_backups,
         last_backup_at: raw.last_backup_at.clone(),
         last_backup_game: raw.last_backup_game.clone(),
         last_backup_path: raw.last_backup_path.clone(),
@@ -849,6 +868,22 @@ mod tests {
         let v = json_store::read_value(&paths.collection_settings()).unwrap();
         assert_eq!(v["zzz"]["keep"], 1);
         assert_eq!(v["background"]["blur"], 8);
+    }
+
+    #[test]
+    fn saves_last_backups_are_normalized_and_kept() {
+        let (_d, paths) = temp();
+        std::fs::create_dir_all(paths.local_library()).unwrap();
+        std::fs::write(
+            paths.collection_settings(),
+            r#"{"saves":{"lastBackups":{" sideload:g ":{ "at":" 2026-01-01T00:00:00.000Z ","game":" Game ","path":" /backups/g ","keep":1},"bad":{"at":""},"":{"at":"2026-01-01T00:00:00.000Z"}}}}"#,
+        )
+        .unwrap();
+        let s = load(&paths).unwrap().saves;
+        assert_eq!(s.last_backups.len(), 1);
+        let b = s.last_backup_for("sideload", "g").expect("the trimmed key is kept");
+        assert_eq!((b.at.as_str(), b.game.as_str(), b.path.as_str()), ("2026-01-01T00:00:00.000Z", "Game", "/backups/g"));
+        assert_eq!(b.extra["keep"], 1);
     }
 
     #[test]

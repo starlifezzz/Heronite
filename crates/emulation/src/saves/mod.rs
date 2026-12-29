@@ -168,6 +168,7 @@ impl SavesHost for SavesEnv<'_> {
 
     fn record_saves_backup(&self, record: &BackupRecord) -> Result<()> {
         let rec = crate::settings_ext::SavesRecord {
+            key: record.key.clone(),
             at: record.at.clone(),
             game: record.game.clone(),
             path: record.path.clone(),

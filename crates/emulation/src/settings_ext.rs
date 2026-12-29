@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 use heronite_data::models::{
-    CollectionSettingsFile, LearnedSavePath, LudusaviSettings, SavesGamePaths, SavesMode, SavesPath, SavesSettings,
+    CollectionSettingsFile, GameLastBackup, LearnedSavePath, LudusaviSettings, SavesGamePaths, SavesMode, SavesPath, SavesSettings,
 };
 use heronite_data::{json_store, settings, DataPaths};
 
@@ -449,6 +449,9 @@ pub fn remove_learned_save(paths: &DataPaths, runner: &str, app_name: &str, root
 /// Outcome of a save backup to record.
 #[derive(Debug, Clone, Default)]
 pub struct SavesRecord {
+    /// `runner:appName` of the game; with a successful backup, the game's
+    /// own last-backup entry is updated too.
+    pub key: Option<String>,
     pub at: Option<String>,
     pub game: Option<String>,
     pub path: Option<String>,
@@ -456,13 +459,27 @@ pub struct SavesRecord {
 }
 
 /// `recordSavesBackup`: an error keeps the previous success fields and sets
-/// `lastError`; a success replaces them and clears `lastError`.
+/// `lastError`; a success replaces them and clears `lastError`. A success
+/// with a game key also records that game's latest backup.
 pub fn record_saves_backup(paths: &DataPaths, rec: &SavesRecord) -> Result<()> {
     let mut next = current_saves(paths)?;
     if rec.error.is_none() {
         next.last_backup_at = rec.at.clone();
         next.last_backup_game = rec.game.clone();
         next.last_backup_path = rec.path.clone();
+        if let (Some(key), Some(at)) =
+            (rec.key.as_deref().map(str::trim).filter(|k| !k.is_empty()), rec.at.as_deref().map(str::trim).filter(|a| !a.is_empty()))
+        {
+            next.last_backups.insert(
+                key.to_owned(),
+                GameLastBackup {
+                    at: at.to_owned(),
+                    game: rec.game.as_deref().unwrap_or_default().trim().to_owned(),
+                    path: rec.path.as_deref().unwrap_or_default().trim().to_owned(),
+                    extra: Default::default(),
+                },
+            );
+        }
     }
     next.last_error = rec.error.clone();
     json_store::update::<CollectionSettingsFile, _>(&paths.collection_settings(), |f| {
@@ -919,6 +936,7 @@ mod tests {
         record_saves_backup(
             &paths,
             &SavesRecord {
+                key: None,
                 at: Some("2026-01-01T00:00:00.000Z".into()),
                 game: Some("Dead Cells".into()),
                 path: Some("/backups/1".into()),
@@ -945,6 +963,44 @@ mod tests {
         assert_eq!(s.last_backup_game, None);
         assert_eq!(s.last_backup_path, None);
         assert_eq!(s.last_error, None);
+    }
+
+    #[test]
+    fn record_saves_backup_tracks_the_last_backup_per_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        let record = |key: &str, at: &str, game: &str, path: &str| SavesRecord {
+            key: Some(key.into()),
+            at: Some(at.into()),
+            game: Some(game.into()),
+            path: Some(path.into()),
+            error: None,
+        };
+
+        record_saves_backup(&paths, &record("sideload:a", "2026-01-01T00:00:00.000Z", "Game A", "/backups/a/1")).unwrap();
+        record_saves_backup(&paths, &record("steam:b", "2026-01-02T00:00:00.000Z", "Game B", "/backups/b/1")).unwrap();
+        let s = current_saves(&paths).unwrap();
+        assert_eq!(s.last_backup_for("sideload", "a").map(|b| b.path.as_str()), Some("/backups/a/1"));
+        assert_eq!(s.last_backup_for("steam", "b").map(|b| b.game.as_str()), Some("Game B"));
+        assert_eq!(s.last_backup_at.as_deref(), Some("2026-01-02T00:00:00.000Z"));
+
+        // A new backup of one game replaces its own record only.
+        record_saves_backup(&paths, &record("sideload:a", "2026-01-03T00:00:00.000Z", "Game A", "/backups/a/2")).unwrap();
+        let s = current_saves(&paths).unwrap();
+        assert_eq!(s.last_backup_for("sideload", "a").map(|b| b.path.as_str()), Some("/backups/a/2"));
+        assert_eq!(s.last_backup_for("steam", "b").map(|b| b.path.as_str()), Some("/backups/b/1"));
+
+        // A failed attempt keeps both per-game records; a record without a key
+        // only updates the global fields.
+        record_saves_backup(&paths, &SavesRecord { error: Some("disk full".into()), ..Default::default() }).unwrap();
+        let s = current_saves(&paths).unwrap();
+        assert_eq!(s.last_backup_for("sideload", "a").map(|b| b.path.as_str()), Some("/backups/a/2"));
+        assert_eq!(s.last_backup_for("steam", "b").map(|b| b.path.as_str()), Some("/backups/b/1"));
+        record_saves_backup(&paths, &SavesRecord { at: Some("2026-01-04T00:00:00.000Z".into()), ..Default::default() }).unwrap();
+        let s = current_saves(&paths).unwrap();
+        assert_eq!(s.last_backups.len(), 2);
+        assert_eq!(s.last_backup_at.as_deref(), Some("2026-01-04T00:00:00.000Z"));
+        assert_eq!(s.last_backup_for("sideload", "a").map(|b| b.path.as_str()), Some("/backups/a/2"));
     }
 
     #[test]
