@@ -352,7 +352,7 @@ impl Session {
                 }
             }
             if cfg.realtime_learning {
-                if let Some(w) = SessionWatcher::start_for_roots(&roots) {
+                if let Some(w) = SessionWatcher::start_for_roots(&roots, &game) {
                     if flag.load(Ordering::SeqCst) {
                         drop(w);
                     } else if let Ok(mut map) = watchers.lock() {

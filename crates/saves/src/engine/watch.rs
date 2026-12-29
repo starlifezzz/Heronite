@@ -14,6 +14,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 
 use super::backup::SavesGame;
 use super::roots::{self, GameRoots};
+use super::scan::{game_tokens, matching_home_save_dirs};
 use crate::host::SavesHost;
 
 /// Stops before joining the watcher thread.
@@ -25,7 +26,7 @@ pub struct SessionWatcher {
     handle: Option<std::thread::JoinHandle<Vec<PathBuf>>>,
 }
 
-fn watch_dirs(roots: &GameRoots) -> Vec<PathBuf> {
+fn watch_dirs(roots: &GameRoots, tokens: &[String]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(prefix) = roots.prefix.as_deref().map(Path::new) {
         if let Some(user) = roots::wine_user(prefix, None) {
@@ -51,6 +52,11 @@ fn watch_dirs(roots: &GameRoots) -> Vec<PathBuf> {
                 dirs.push(dir);
             }
         }
+    }
+    let mut home_dirs = Vec::new();
+    matching_home_save_dirs(roots, tokens, &mut home_dirs);
+    for (_, dir) in home_dirs {
+        dirs.push(dir);
     }
     if let Some(install) = roots.install.as_deref().map(Path::new) {
         if install.is_dir() {
@@ -79,12 +85,12 @@ impl SessionWatcher {
     /// when there is nothing to watch or inotify refuses every folder.
     pub fn start(host: &dyn SavesHost, game: &SavesGame) -> Option<Self> {
         let roots = roots::game_roots(host, game);
-        Self::start_for_roots(&roots)
+        Self::start_for_roots(&roots, game)
     }
 
-    /// Watches the folders of already-resolved roots.
-    pub fn start_for_roots(roots: &GameRoots) -> Option<Self> {
-        let dirs = watch_dirs(roots);
+    /// Watches the folders of already-resolved roots for `game`.
+    pub fn start_for_roots(roots: &GameRoots, game: &SavesGame) -> Option<Self> {
+        let dirs = watch_dirs(roots, &game_tokens(game));
         if dirs.is_empty() {
             return None;
         }
@@ -157,6 +163,10 @@ impl Drop for SessionWatcher {
 mod tests {
     use super::*;
 
+    fn test_game() -> SavesGame {
+        SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None }
+    }
+
     #[test]
     fn reports_a_file_changed_while_watching() {
         let dir = tempfile::tempdir().unwrap();
@@ -171,7 +181,7 @@ mod tests {
             dedicated_prefix: true,
             windows_game: true,
         };
-        let Some(watcher) = SessionWatcher::start_for_roots(&roots) else {
+        let Some(watcher) = SessionWatcher::start_for_roots(&roots, &test_game()) else {
             // No inotify available in this environment.
             return;
         };
@@ -207,7 +217,7 @@ mod tests {
             dedicated_prefix: true,
             windows_game: true,
         };
-        let dirs = watch_dirs(&roots);
+        let dirs = watch_dirs(&roots, &[]);
         let has = |p: PathBuf| dirs.iter().any(|d| d == &p);
         assert!(has(user.join("Documents")));
         assert!(has(user.join("AppData/Roaming")));
@@ -242,7 +252,7 @@ mod tests {
             dedicated_prefix: true,
             windows_game: true,
         };
-        assert!(watch_dirs(&roots).is_empty(), "symlinked host folders must not be watched");
+        assert!(watch_dirs(&roots, &[]).is_empty(), "symlinked host folders must not be watched");
     }
 
     #[test]
@@ -252,13 +262,29 @@ mod tests {
         fs::create_dir_all(userdata.join("111/abc")).unwrap();
         let roots =
             GameRoots { userdata: Some(userdata.to_string_lossy().into_owned()), steam_app_id: Some("abc".into()), ..Default::default() };
-        assert!(watch_dirs(&roots).is_empty());
+        assert!(watch_dirs(&roots, &[]).is_empty());
         let empty = GameRoots { home: dir.path().join("home").to_string_lossy().into_owned(), ..Default::default() };
-        assert!(SessionWatcher::start_for_roots(&empty).is_none());
+        assert!(SessionWatcher::start_for_roots(&empty, &test_game()).is_none());
         let userdata_str = userdata.to_string_lossy().into_owned();
-        assert!(watch_dirs(&GameRoots { userdata: Some(userdata_str.clone()), steam_app_id: Some(String::new()), ..Default::default() })
-            .is_empty());
-        assert!(watch_dirs(&GameRoots { userdata: Some(userdata_str), steam_app_id: None, ..Default::default() }).is_empty());
+        assert!(watch_dirs(
+            &GameRoots { userdata: Some(userdata_str.clone()), steam_app_id: Some(String::new()), ..Default::default() },
+            &[]
+        )
+        .is_empty());
+        assert!(watch_dirs(&GameRoots { userdata: Some(userdata_str), steam_app_id: None, ..Default::default() }, &[]).is_empty());
+    }
+
+    #[test]
+    fn watch_dirs_include_matching_native_home_save_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let game_dir = home.join(".config/My Game");
+        fs::create_dir_all(game_dir.join("saves")).unwrap();
+        fs::create_dir_all(home.join(".config/Other Game")).unwrap();
+        let roots = GameRoots { home: home.to_string_lossy().into_owned(), windows_game: false, ..Default::default() };
+        let dirs = watch_dirs(&roots, &["mygame".to_string()]);
+        assert!(dirs.iter().any(|d| d == &game_dir), "{dirs:?}");
+        assert!(!dirs.iter().any(|d| d.ends_with("Other Game")), "{dirs:?}");
     }
 
     #[test]
@@ -267,7 +293,7 @@ mod tests {
         let install = dir.path().join("install");
         fs::create_dir_all(&install).unwrap();
         let roots = GameRoots { install: Some(install.to_string_lossy().into_owned()), ..Default::default() };
-        let Some(watcher) = SessionWatcher::start_for_roots(&roots) else {
+        let Some(watcher) = SessionWatcher::start_for_roots(&roots, &test_game()) else {
             // No inotify available in this environment.
             return;
         };
@@ -287,7 +313,7 @@ mod tests {
         fs::create_dir_all(&public).unwrap();
         fs::create_dir_all(&program_data).unwrap();
         let roots = GameRoots { prefix: Some(prefix.to_string_lossy().into_owned()), ..Default::default() };
-        let dirs = watch_dirs(&roots);
+        let dirs = watch_dirs(&roots, &[]);
         assert!(dirs.iter().any(|d| d == &prefix.join("drive_c/users/Public")));
         assert!(dirs.iter().any(|d| d == &program_data));
     }
@@ -298,7 +324,7 @@ mod tests {
         let install = dir.path().join("install");
         fs::create_dir_all(&install).unwrap();
         let roots = GameRoots { install: Some(install.to_string_lossy().into_owned()), ..Default::default() };
-        let Some(watcher) = SessionWatcher::start_for_roots(&roots) else {
+        let Some(watcher) = SessionWatcher::start_for_roots(&roots, &test_game()) else {
             // No inotify available in this environment.
             return;
         };

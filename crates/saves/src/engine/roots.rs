@@ -178,7 +178,7 @@ pub fn game_roots(host: &dyn SavesHost, game: &SavesGame) -> GameRoots {
             if let Some(p) = wine_prefix_for(&raw, host) {
                 let shared = host.shared_wine_prefixes(&home);
                 let is_shared = shared.iter().any(|s| prefixes_same(Path::new(s), Path::new(&p)));
-                roots.dedicated_prefix = !is_shared;
+                roots.dedicated_prefix = !is_shared && prefix_belongs_to_game(&p, game, roots.steam_app_id.as_deref());
                 roots.prefix = Some(p);
             }
         }
@@ -288,6 +288,31 @@ fn prefixes_same_form(a: &Path, b: &Path) -> bool {
 fn is_pfx_child_of(child: &Path, parent: &Path) -> bool {
     let Some(name) = child.file_name() else { return false };
     name.to_string_lossy().eq_ignore_ascii_case("pfx") && child.parent().is_some_and(|p| paths_same(p, parent))
+}
+
+/// Whether `prefix` carries evidence that it belongs to `game` alone: its
+/// folder is named after the game (Heroic's suggested per-game prefix) or it
+/// sits in this game's Steam `compatdata/<appid>` folder. Anything else is
+/// treated as shared, so scans and snapshots only take game-named folders
+/// inside it instead of walking whole user profiles.
+pub(crate) fn prefix_belongs_to_game(prefix: &str, game: &SavesGame, steam_app_id: Option<&str>) -> bool {
+    let path = Path::new(prefix);
+    let Some(folder) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    let name = if folder.eq_ignore_ascii_case("pfx") {
+        path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        folder
+    };
+    let normalized = super::scan::normalize_token(&name);
+    if !normalized.is_empty() && super::scan::game_tokens(game).iter().any(|t| t.as_str() == normalized.as_str()) {
+        return true;
+    }
+    let parts: Vec<String> = path.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    parts
+        .windows(2)
+        .any(|w| w[0].eq_ignore_ascii_case("compatdata") && steam_app_id.is_some_and(|id| !id.is_empty() && w[1].as_str() == id))
 }
 
 /// Whether `path` itself is an existing directory, not a symlink to one.
@@ -508,6 +533,20 @@ mod tests {
         fs::create_dir_all(single.join("drive_c/users/Public")).unwrap();
         fs::create_dir_all(single.join("drive_c/users/bob")).unwrap();
         assert_eq!(wine_user(&single, Some("alice")), Some("bob".into()), "a single user wins over the login name");
+    }
+
+    #[test]
+    fn only_a_prefix_named_for_the_game_or_in_its_compatdata_is_dedicated() {
+        let game = SavesGame { app_name: "mygame".into(), title: "My Game".into(), runner: "sideload".into(), steam_app_id: None };
+        assert!(prefix_belongs_to_game("/home/u/Prefixes/My Game", &game, None));
+        assert!(prefix_belongs_to_game("/home/u/Prefixes/My Game/pfx", &game, None));
+        assert!(prefix_belongs_to_game("/home/u/Prefixes/mygame", &game, None));
+        assert!(!prefix_belongs_to_game("/home/u/wine/custom", &game, None));
+        assert!(!prefix_belongs_to_game("/home/u/Prefixes/shared", &game, None));
+        assert!(prefix_belongs_to_game("/home/u/steamapps/compatdata/1234/pfx", &game, Some("1234")));
+        assert!(!prefix_belongs_to_game("/home/u/steamapps/compatdata/999/pfx", &game, Some("1234")));
+        let other = SavesGame { app_name: "x".into(), title: "Other".into(), runner: "sideload".into(), steam_app_id: None };
+        assert!(!prefix_belongs_to_game("/home/u/Prefixes/My Game", &other, None), "another game's prefix is not dedicated to this one");
     }
 
     #[test]

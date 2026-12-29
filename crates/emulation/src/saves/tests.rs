@@ -920,12 +920,28 @@ mod roots {
         assert!(!roots.dedicated_prefix);
         assert!(!roots.windows_game);
 
+        set_prefix("~/wine/Game");
+        let named = format!("{home_str}/wine/Game");
+        let probe = fake_probe(&home).with_path(&join_path(&named, "drive_c"));
+        let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
+        assert_eq!(roots.prefix.as_deref(), Some(named.as_str()));
+        assert!(roots.dedicated_prefix, "a prefix named after the game belongs to it");
+        assert!(roots.windows_game);
+
+        set_prefix("~/Prefixes/Game");
+        let nested = format!("{home_str}/Prefixes/Game");
+        let nested_pfx = join_path(&nested, "pfx");
+        let probe = fake_probe(&home).with_path(&join_path(&nested_pfx, "drive_c"));
+        let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
+        assert_eq!(roots.prefix.as_deref(), Some(nested_pfx.as_str()));
+        assert!(roots.dedicated_prefix, "a pfx under a game-named prefix belongs to the game");
+
         set_prefix("~/wine/custom");
         let custom = format!("{home_str}/wine/custom");
         let probe = fake_probe(&home).with_path(&join_path(&custom, "drive_c"));
         let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
         assert_eq!(roots.prefix.as_deref(), Some(custom.as_str()));
-        assert!(roots.dedicated_prefix);
+        assert!(!roots.dedicated_prefix, "an un-named custom prefix is treated as shared");
         assert!(roots.windows_game);
 
         set_prefix("~/wine/nested");
@@ -934,7 +950,7 @@ mod roots {
         let probe = fake_probe(&home).with_path(&join_path(&nested_pfx, "drive_c"));
         let roots = game_roots(&SavesEnv::new(&paths, &probe), &game);
         assert_eq!(roots.prefix.as_deref(), Some(nested_pfx.as_str()));
-        assert!(roots.dedicated_prefix);
+        assert!(!roots.dedicated_prefix, "an un-named nested pfx is treated as shared");
 
         let shared = heronite_data::game_config::shared_wine_prefix(&home_str);
         set_prefix(&shared);
@@ -1361,6 +1377,47 @@ mod scan {
             .unwrap_or_else(|| panic!("learned Public location should scan in a shared prefix: {files:?}"));
         assert_eq!(found.source, SaveSource::Learned);
     }
+
+    #[test]
+    fn configured_paths_merge_with_automatic_install_and_home_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let configured_dir = home.join("custom_saves");
+        fs::create_dir_all(&configured_dir).unwrap();
+        fs::write(configured_dir.join("manual.sav"), b"manual").unwrap();
+        let home_game = home.join(".config/My Game");
+        fs::create_dir_all(home_game.join("saves")).unwrap();
+        fs::write(home_game.join("saves/auto_home.sav"), b"home").unwrap();
+        let install = dir.path().join("install");
+        fs::create_dir_all(install.join("Saves")).unwrap();
+        fs::write(install.join("Saves/auto_install.sav"), b"install").unwrap();
+        let paths = heronite_data::DataPaths::at(dir.path().join("data"));
+        let probe = heronite_launch::SystemProbe;
+        let env = SavesEnv::new(&paths, &probe);
+        let roots = GameRoots {
+            prefix: None,
+            install: Some(install.to_string_lossy().into_owned()),
+            userdata: None,
+            home: home.to_string_lossy().into_owned(),
+            steam_app_id: None,
+            dedicated_prefix: false,
+            windows_game: false,
+        };
+        let game = SavesGame { app_name: "mygame".into(), title: "My Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let cfg: SavesSettings = serde_json::from_value(serde_json::json!({
+            "gamePaths": {
+                "sideload:mygame": { "paths": [{ "root": "home", "path": "custom_saves" }] }
+            }
+        }))
+        .unwrap();
+        let files = scan_game(&env, &game, &roots, &cfg);
+        let find = |rel: &str| files.iter().find(|f| f.rel == rel).unwrap_or_else(|| panic!("missing {rel}: {files:?}"));
+        let configured = find("custom_saves/manual.sav");
+        assert_eq!(configured.root, "home");
+        assert_eq!(configured.source, SaveSource::UserConfig);
+        assert_eq!(find(".config/My Game/saves/auto_home.sav").source, SaveSource::Heuristic);
+        assert_eq!(find("Saves/auto_install.sav").source, SaveSource::Heuristic);
+    }
 }
 
 #[cfg(test)]
@@ -1521,7 +1578,7 @@ mod snapshot {
         let game_roots = roots::game_roots(&env, &game);
         let cfg = SavesSettings::default();
         let before = capture(&env, &game, &game_roots, &cfg);
-        let watcher = SessionWatcher::start_for_roots(&game_roots);
+        let watcher = SessionWatcher::start_for_roots(&game_roots, &game);
         let writer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
             fs::write(save_dir.join("slot.sav"), b"late save").unwrap();

@@ -1,9 +1,10 @@
-//! Finding a game's save files: the configured `gamePaths` first, then
-//! conservative default locations (a dedicated prefix's user folders,
-//! Steam `userdata/<account>/<appid>`, save-named folders next to the game;
-//! in a shared prefix only folders matching the game's title/app name,
-//! Electron userData named by the install's package.json, and files that
-//! share a Local Storage key).
+//! Finding a game's save files: the configured `gamePaths` plus conservative
+//! default locations (a dedicated prefix's user folders, Steam
+//! `userdata/<account>/<appid>`, save-named folders next to the game, and for
+//! native Linux games XDG home folders named after the game; in a shared
+//! prefix only folders matching the game's title/app name, Electron userData
+//! named by the install's package.json, and files that share a Local Storage
+//! key).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -22,6 +23,14 @@ use crate::host::SavesHost;
 const MAX_WALK_DEPTH: usize = 12;
 const MAX_ENTRIES_PER_DIR: usize = 4096;
 const MAX_FOUND_FILES: usize = 20_000;
+/// How deep a home XDG container folder (`unity3d/<company>/<game>`,
+/// Flatpak `.var/app/<id>/data/<game>`) is searched for a game-named folder.
+const MAX_HOME_DEPTH: usize = 2;
+/// Upper bound on matching home folders returned for one game.
+const MAX_HOME_MATCHES: usize = 64;
+/// Upper bound on directories visited while looking for game-named folders
+/// under the home XDG save roots, so a large profile cannot stall a scan.
+const MAX_HOME_VISITED_DIRS: usize = 2_000;
 
 /// What proved a save file/location belongs to the game; earlier variants
 /// win when the same root+rel is found twice.
@@ -67,6 +76,10 @@ pub struct ScannedFile {
 }
 
 pub(crate) const PREFIX_USER_DIRS: &[&str] = &["AppData/Roaming", "AppData/LocalLow", "AppData/Local", "Documents", "Saved Games"];
+/// User-home folders where native Linux games keep saves.
+pub(crate) const HOME_SAVE_DIRS: &[&str] = &[".config", ".local/share"];
+/// Flatpak apps keep their data under `.var/app/<id>/data` and `config`.
+const FLATPAK_APP_DIR: &str = ".var/app";
 const NOISE_DIRS: &[&str] = &[
     "temp",
     "tmp",
@@ -333,6 +346,95 @@ fn name_matches(name: &str, tokens: &[String]) -> bool {
     tokens.iter().any(|t| n == *t || n.contains(t.as_str()) || (n.len() >= 4 && t.contains(n.as_str())))
 }
 
+/// Existing folders under the home save roots whose name matches the game,
+/// descending through container folders (Unity's `unity3d/<company>` and
+/// Flatpak's `.var/app/<id>/data`). Returned as `(home-relative, path)`.
+pub(crate) fn matching_home_save_dirs(roots: &GameRoots, tokens: &[String], out: &mut Vec<(String, PathBuf)>) {
+    if roots.windows_game || roots.home.is_empty() || tokens.is_empty() {
+        return;
+    }
+    let home = Path::new(&roots.home);
+    let mut visited = 0usize;
+    for &rel in HOME_SAVE_DIRS {
+        if !roots::real_subdir(home, rel) {
+            continue;
+        }
+        let mut base = home.to_path_buf();
+        for part in rel.split('/') {
+            base.push(part);
+        }
+        collect_home_matches(&base, rel, 0, tokens, out, &mut visited);
+    }
+    if !roots::real_subdir(home, FLATPAK_APP_DIR) {
+        return;
+    }
+    let mut apps = home.to_path_buf();
+    for part in FLATPAK_APP_DIR.split('/') {
+        apps.push(part);
+    }
+    for app in sorted_entries(&apps) {
+        if out.len() >= MAX_HOME_MATCHES || visited >= MAX_HOME_VISITED_DIRS {
+            return;
+        }
+        let Ok(ft) = app.file_type() else { continue };
+        if !ft.is_dir() {
+            continue;
+        }
+        let app_name = app.file_name().to_string_lossy().into_owned();
+        if app_name.starts_with('.') || is_noise(&app_name) {
+            continue;
+        }
+        let app_path = app.path();
+        let app_rel = format!("{FLATPAK_APP_DIR}/{app_name}");
+        let named_app = name_matches(&app_name, tokens);
+        for sub in ["data", "config"] {
+            if !roots::real_subdir(&app_path, sub) {
+                continue;
+            }
+            let sub_rel = format!("{app_rel}/{sub}");
+            if named_app {
+                if out.len() >= MAX_HOME_MATCHES {
+                    return;
+                }
+                out.push((sub_rel, app_path.join(sub)));
+            } else {
+                collect_home_matches(&app_path.join(sub), &sub_rel, 0, tokens, out, &mut visited);
+            }
+        }
+    }
+}
+
+fn collect_home_matches(dir: &Path, rel: &str, depth: usize, tokens: &[String], out: &mut Vec<(String, PathBuf)>, visited: &mut usize) {
+    if depth > MAX_HOME_DEPTH || out.len() >= MAX_HOME_MATCHES || *visited >= MAX_HOME_VISITED_DIRS {
+        return;
+    }
+    *visited += 1;
+    for e in sorted_entries(dir) {
+        if out.len() >= MAX_HOME_MATCHES || *visited >= MAX_HOME_VISITED_DIRS {
+            return;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        if !ft.is_dir() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || is_noise(&name) {
+            continue;
+        }
+        // Personal, Steam and Flatpak internals are large trees that never
+        // hold native game saves under `.local/share`.
+        if rel == ".local/share" && matches!(name.to_ascii_lowercase().as_str(), "trash" | "steam" | "flatpak" | "containers" | "docker") {
+            continue;
+        }
+        let child_rel = format!("{rel}/{name}");
+        if name_matches(&name, tokens) {
+            out.push((child_rel, e.path()));
+        } else if depth < MAX_HOME_DEPTH {
+            collect_home_matches(&e.path(), &child_rel, depth + 1, tokens, out, visited);
+        }
+    }
+}
+
 /// Names stored in Electron's `Local Storage` LevelDB. A game that also
 /// writes a save file next to its install often uses the same name (for
 /// example `villagedb_383510262` and `villagedb_383510262.qt`).
@@ -592,16 +694,16 @@ fn finish(map: Found) -> Vec<ScannedFile> {
     map.into_iter().map(|((root, rel), (path, source))| ScannedFile { root, rel, path, source }).collect()
 }
 
-/// The save files of `game`: its configured locations when it has any,
-/// otherwise exact store/engine sources, learned locations, then the
-/// conservative default rules.
+/// The save files of `game`: its configured locations plus exact store/engine
+/// sources, learned locations, and the conservative default rules.
 pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg: &SavesSettings) -> Vec<ScannedFile> {
     let mut out = Found::new();
+    // Configured locations are added first so their `UserConfig` evidence
+    // wins when the automatic rules find the same file.
     if let Some(configured) = cfg.game_paths_for(&game.runner, &game.app_name) {
         for entry in &configured.paths {
             scan_configured(entry, roots, &mut out, SaveSource::UserConfig);
         }
-        return finish(out);
     }
 
     let features = super::features::detect(game, roots);
@@ -684,6 +786,13 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
                     walk_matching("prefix", &dir, rel, &tokens, 0, &mut out, SaveSource::Heuristic);
                 }
             }
+        }
+    }
+    if !tokens.is_empty() {
+        let mut home_dirs = Vec::new();
+        matching_home_save_dirs(roots, &tokens, &mut home_dirs);
+        for (rel, path) in home_dirs {
+            walk_dir("home", &path, &rel, &mut out, SaveSource::Heuristic);
         }
     }
     if let Some(install) = roots.install.as_deref() {
@@ -838,6 +947,37 @@ mod tests {
         scan_install_keys("install", dir.path(), "", 0, &keys, &mut out, SaveSource::Heuristic);
         let rels: Vec<&str> = out.keys().map(|(_, rel)| rel.as_str()).collect();
         assert_eq!(rels, vec!["data/villagedb_383510262.qt"]);
+    }
+
+    #[test]
+    fn home_save_dirs_match_xdg_game_folders_and_skip_personal_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join(".config/My Game/saves")).unwrap();
+        fs::create_dir_all(home.join(".local/share/unity3d/Team Cherry/Hollow Knight")).unwrap();
+        fs::create_dir_all(home.join(".var/app/org.example.MyGame/data/saves")).unwrap();
+        fs::create_dir_all(home.join(".local/share/SomeOther")).unwrap();
+        fs::create_dir_all(home.join(".local/share/Steam/steamapps")).unwrap();
+        let roots = GameRoots { home: home.to_string_lossy().into_owned(), windows_game: false, ..Default::default() };
+
+        let tokens = vec!["mygame".to_string()];
+        let mut out = Vec::new();
+        matching_home_save_dirs(&roots, &tokens, &mut out);
+        let rels: Vec<&str> = out.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert!(rels.contains(&".config/My Game"), "{rels:?}");
+        assert!(rels.contains(&".var/app/org.example.MyGame/data"), "{rels:?}");
+        assert!(!rels.iter().any(|r| r.contains("SomeOther")), "{rels:?}");
+        assert!(!rels.iter().any(|r| r.contains("Steam")), "{rels:?}");
+
+        let mut unity_out = Vec::new();
+        matching_home_save_dirs(&roots, &[normalize_token("Hollow Knight")], &mut unity_out);
+        let unity_rels: Vec<&str> = unity_out.iter().map(|(rel, _)| rel.as_str()).collect();
+        assert!(unity_rels.contains(&".local/share/unity3d/Team Cherry/Hollow Knight"), "{unity_rels:?}");
+
+        let windows = GameRoots { windows_game: true, ..roots.clone() };
+        let mut none = Vec::new();
+        matching_home_save_dirs(&windows, &tokens, &mut none);
+        assert!(none.is_empty(), "Windows games do not use home XDG save folders");
     }
 
     #[test]

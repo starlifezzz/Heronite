@@ -12,7 +12,7 @@ use super::features::{self, EngineFeatures};
 use super::manifest;
 use super::precise;
 use super::roots::{self, GameRoots};
-use super::scan::{is_noise, is_noise_file, is_saved_engine_noise, is_windows_system_noise};
+use super::scan::{game_tokens, is_noise, is_noise_file, is_saved_engine_noise, is_windows_system_noise, matching_home_save_dirs};
 use super::wine;
 use crate::config::SavesSettings;
 use crate::host::{LearnedObservation, SavesHost};
@@ -51,6 +51,42 @@ pub struct FileMeta {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub files: BTreeMap<PathBuf, FileMeta>,
+    /// Where a capture limit cut the file list or content hashing short.
+    pub limits: SnapshotLimits,
+}
+
+impl Snapshot {
+    /// Whether any capture limit cut this snapshot short.
+    pub fn truncated(&self) -> bool {
+        self.limits.files_capped || self.limits.dirs_truncated > 0 || self.limits.depth_capped || self.limits.hash_budget_exhausted
+    }
+}
+
+/// What a snapshot could not record because a capture limit was reached.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SnapshotLimits {
+    /// The file cap was reached and remaining folders were not visited.
+    pub files_capped: bool,
+    /// Folders whose entry list was cut at the per-directory cap.
+    pub dirs_truncated: usize,
+    /// A folder deeper than the walk depth cap was skipped.
+    pub depth_capped: bool,
+    /// At least one small file was left unhashed when the hashing budget ran out.
+    pub hash_budget_exhausted: bool,
+}
+
+/// Bounds applied to one snapshot capture.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    max_files: usize,
+    max_entries_per_dir: usize,
+    hash_total_budget: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { max_files: MAX_FILES, max_entries_per_dir: MAX_ENTRIES_PER_DIR, hash_total_budget: HASH_TOTAL_BUDGET }
+    }
 }
 
 /// Hashes a small file's content, reading at most `HASH_MAX_BYTES`.
@@ -70,33 +106,48 @@ fn file_hash(path: &Path) -> Option<u64> {
     }
 }
 
-fn meta_of(path: &Path, meta: &fs::Metadata, budget: &mut u64) -> FileMeta {
+fn meta_of(path: &Path, meta: &fs::Metadata, budget: &mut u64, limits: &mut SnapshotLimits) -> FileMeta {
     let len = meta.len();
-    let hash = if len <= HASH_MAX_BYTES && *budget >= len {
-        *budget -= len;
-        file_hash(path)
+    let hash = if len <= HASH_MAX_BYTES {
+        if *budget >= len {
+            *budget -= len;
+            file_hash(path)
+        } else {
+            limits.hash_budget_exhausted = true;
+            None
+        }
     } else {
         None
     };
     FileMeta { len, mtime: manifest::mtime_ns(meta), hash }
 }
 
-fn sorted_entries(dir: &Path) -> Vec<fs::DirEntry> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+fn sorted_entries(dir: &Path, limit: usize) -> (Vec<fs::DirEntry>, bool) {
+    let Ok(entries) = fs::read_dir(dir) else { return (Vec::new(), false) };
     let mut entries: Vec<fs::DirEntry> = entries.filter_map(Result::ok).collect();
     entries.sort_by_key(|e| e.file_name());
-    entries.truncate(MAX_ENTRIES_PER_DIR);
-    entries
+    let truncated = entries.len() > limit;
+    entries.truncate(limit);
+    (entries, truncated)
 }
 
-fn record_dir(snap: &mut Snapshot, dir: &Path, depth: usize, budget: &mut u64) {
+fn record_dir(snap: &mut Snapshot, dir: &Path, depth: usize, budget: &mut u64, limits: &Limits) {
     const MAX_DEPTH: usize = 12;
-    if depth > MAX_DEPTH || snap.files.len() >= MAX_FILES {
+    if depth > MAX_DEPTH {
+        snap.limits.depth_capped = true;
         return;
     }
-    let entries = sorted_entries(dir);
+    if snap.files.len() >= limits.max_files {
+        snap.limits.files_capped = true;
+        return;
+    }
+    let (entries, truncated) = sorted_entries(dir, limits.max_entries_per_dir);
+    if truncated {
+        snap.limits.dirs_truncated += 1;
+    }
     for e in entries {
-        if snap.files.len() >= MAX_FILES {
+        if snap.files.len() >= limits.max_files {
+            snap.limits.files_capped = true;
             return;
         }
         let Ok(ft) = e.file_type() else { continue };
@@ -109,7 +160,7 @@ fn record_dir(snap: &mut Snapshot, dir: &Path, depth: usize, budget: &mut u64) {
         }
         if ft.is_dir() {
             if !is_noise(&name) {
-                record_dir(snap, &e.path(), depth + 1, budget);
+                record_dir(snap, &e.path(), depth + 1, budget, limits);
             }
         } else if ft.is_file() {
             let low = name.to_ascii_lowercase();
@@ -118,23 +169,32 @@ fn record_dir(snap: &mut Snapshot, dir: &Path, depth: usize, budget: &mut u64) {
             }
             if let Ok(meta) = e.metadata() {
                 let path = e.path();
-                let info = meta_of(&path, &meta, budget);
+                let info = meta_of(&path, &meta, budget, &mut snap.limits);
                 snap.files.insert(path, info);
             }
         }
     }
 }
 
-fn record_install(snap: &mut Snapshot, install: &Path, depth: usize, budget: &mut u64) {
+fn record_install(snap: &mut Snapshot, install: &Path, depth: usize, budget: &mut u64, limits: &Limits) {
     // Install folders can be huge: cap the discovery walk and skip noisy
     // subtrees (caches, logs, crash dumps).
     const MAX_DEPTH: usize = 4;
-    if depth > MAX_DEPTH || snap.files.len() >= MAX_FILES {
+    if depth > MAX_DEPTH {
+        snap.limits.depth_capped = true;
         return;
     }
-    let entries = sorted_entries(install);
+    if snap.files.len() >= limits.max_files {
+        snap.limits.files_capped = true;
+        return;
+    }
+    let (entries, truncated) = sorted_entries(install, limits.max_entries_per_dir);
+    if truncated {
+        snap.limits.dirs_truncated += 1;
+    }
     for e in entries {
-        if snap.files.len() >= MAX_FILES {
+        if snap.files.len() >= limits.max_files {
+            snap.limits.files_capped = true;
             return;
         }
         let Ok(ft) = e.file_type() else { continue };
@@ -147,7 +207,7 @@ fn record_install(snap: &mut Snapshot, install: &Path, depth: usize, budget: &mu
         }
         if ft.is_dir() {
             if !is_noise(&name) {
-                record_install(snap, &e.path(), depth + 1, budget);
+                record_install(snap, &e.path(), depth + 1, budget, limits);
             }
         } else if ft.is_file() {
             let low = name.to_ascii_lowercase();
@@ -156,7 +216,7 @@ fn record_install(snap: &mut Snapshot, install: &Path, depth: usize, budget: &mu
             }
             if let Ok(meta) = e.metadata() {
                 let path = e.path();
-                let info = meta_of(&path, &meta, budget);
+                let info = meta_of(&path, &meta, budget, &mut snap.limits);
                 snap.files.insert(path, info);
             }
         }
@@ -167,15 +227,20 @@ fn record_install(snap: &mut Snapshot, install: &Path, depth: usize, budget: &mu
 /// shared `Public` one) and `ProgramData` first so the hash budget is not
 /// spent on unrelated folders, then the other top-level folders minus the
 /// Windows system trees.
-fn record_shared_drive_c(snap: &mut Snapshot, drive_c: &Path, budget: &mut u64) {
+fn record_shared_drive_c(snap: &mut Snapshot, drive_c: &Path, budget: &mut u64, limits: &Limits) {
     for name in ["users", "ProgramData"] {
         let dir = drive_c.join(name);
         if dir.is_dir() {
-            record_dir(snap, &dir, 0, budget);
+            record_dir(snap, &dir, 0, budget, limits);
         }
     }
-    for e in sorted_entries(drive_c) {
-        if snap.files.len() >= MAX_FILES {
+    let (entries, truncated) = sorted_entries(drive_c, limits.max_entries_per_dir);
+    if truncated {
+        snap.limits.dirs_truncated += 1;
+    }
+    for e in entries {
+        if snap.files.len() >= limits.max_files {
+            snap.limits.files_capped = true;
             return;
         }
         let Ok(ft) = e.file_type() else { continue };
@@ -187,7 +252,7 @@ fn record_shared_drive_c(snap: &mut Snapshot, drive_c: &Path, budget: &mut u64) 
         if lower == "users" || lower == "programdata" || DRIVE_C_SYSTEM_DIRS.contains(&lower.as_str()) || is_noise(&name) {
             continue;
         }
-        record_dir(snap, &e.path(), 0, budget);
+        record_dir(snap, &e.path(), 0, budget, limits);
     }
 }
 
@@ -197,11 +262,28 @@ fn record_shared_drive_c(snap: &mut Snapshot, drive_c: &Path, budget: &mut u64) 
 /// Folders) plus the shared `Public` / `ProgramData` folders. A shared
 /// prefix has many games' saves mixed together, so the whole `drive_c` is
 /// observed and only files that changed during this game's session are
-/// attributed to it. The install folder (up to a depth) and Steam's
-/// `userdata/<account>/<appid>` are observed too.
-pub fn capture(_host: &dyn SavesHost, _game: &SavesGame, roots: &GameRoots, _cfg: &SavesSettings) -> Snapshot {
+/// attributed to it. Native Linux games are observed in the XDG home folders
+/// whose names match the game. The install folder (up to a depth) and
+/// Steam's `userdata/<account>/<appid>` are observed too.
+pub fn capture(_host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, _cfg: &SavesSettings) -> Snapshot {
+    let snap = capture_with_limits(game, roots, Limits::default());
+    if snap.truncated() {
+        log::warn!(
+            "saves snapshot of {} hit its capture limits (files={}, files_capped={}, dirs_truncated={}, depth_capped={}, hash_budget_exhausted={}): some changed save files may not be observed",
+            game.title,
+            snap.files.len(),
+            snap.limits.files_capped,
+            snap.limits.dirs_truncated,
+            snap.limits.depth_capped,
+            snap.limits.hash_budget_exhausted
+        );
+    }
+    snap
+}
+
+fn capture_with_limits(game: &SavesGame, roots: &GameRoots, limits: Limits) -> Snapshot {
     let mut snap = Snapshot::default();
-    let mut budget = HASH_TOTAL_BUDGET;
+    let mut budget = limits.hash_total_budget;
     if let Some(prefix) = roots.prefix.as_deref().map(Path::new) {
         let drive_c = prefix.join("drive_c");
         if roots.dedicated_prefix {
@@ -210,46 +292,51 @@ pub fn capture(_host: &dyn SavesHost, _game: &SavesGame, roots: &GameRoots, _cfg
                 for cand in super::scan::PREFIX_USER_DIRS {
                     let rel = format!("drive_c/users/{user}/{cand}");
                     if roots::real_subdir(prefix, &rel) {
-                        record_dir(&mut snap, &user_dir.join(cand), 0, &mut budget);
+                        record_dir(&mut snap, &user_dir.join(cand), 0, &mut budget, &limits);
                     }
                 }
                 // Redirected Wine folders (`Shell Folders` pointing elsewhere).
                 let standard = user_dir;
                 for (_, dir) in wine::known_folders(prefix, &user) {
                     if roots::is_real_dir(&dir) && !dir.starts_with(&standard) {
-                        record_dir(&mut snap, &dir, 0, &mut budget);
+                        record_dir(&mut snap, &dir, 0, &mut budget, &limits);
                     }
                 }
             }
             for (rel, dir) in roots::prefix_shared_dirs(prefix) {
                 if roots::real_subdir(prefix, rel) {
-                    record_dir(&mut snap, &dir, 0, &mut budget);
+                    record_dir(&mut snap, &dir, 0, &mut budget, &limits);
                 }
             }
         } else {
             // Shared prefix: every game writes somewhere under drive_c; the
             // before/after diff keeps only what this session changed.
             if drive_c.is_dir() {
-                record_shared_drive_c(&mut snap, &drive_c, &mut budget);
+                record_shared_drive_c(&mut snap, &drive_c, &mut budget, &limits);
             }
             if let Some(user) = roots::wine_user(prefix, None) {
                 for (_, dir) in wine::known_folders(prefix, &user) {
                     if roots::is_real_dir(&dir) && !dir.starts_with(&drive_c) {
-                        record_dir(&mut snap, &dir, 0, &mut budget);
+                        record_dir(&mut snap, &dir, 0, &mut budget, &limits);
                     }
                 }
             }
         }
     }
-    if let Some(install) = roots.install.as_deref().map(Path::new).filter(|p| p.is_dir()) {
-        record_install(&mut snap, install, 0, &mut budget);
+    let mut home_dirs = Vec::new();
+    matching_home_save_dirs(roots, &game_tokens(game), &mut home_dirs);
+    for (_, dir) in home_dirs {
+        record_dir(&mut snap, &dir, 0, &mut budget, &limits);
     }
-    if let (Some(userdata), Some(id)) = (roots.userdata.as_deref(), steam_id(_game)) {
+    if let Some(install) = roots.install.as_deref().map(Path::new).filter(|p| p.is_dir()) {
+        record_install(&mut snap, install, 0, &mut budget, &limits);
+    }
+    if let (Some(userdata), Some(id)) = (roots.userdata.as_deref(), steam_id(game)) {
         if let Ok(accounts) = fs::read_dir(userdata) {
             for account in accounts.filter_map(Result::ok) {
                 let dir = account.path().join(id);
                 if dir.is_dir() {
-                    record_dir(&mut snap, &dir, 0, &mut budget);
+                    record_dir(&mut snap, &dir, 0, &mut budget, &limits);
                 }
             }
         }
@@ -395,6 +482,22 @@ fn bucket_for(root: &str, rel: &str) -> Option<String> {
             }
             Some(dirs.join("/"))
         }
+        "home" => {
+            // Only the XDG home save roots are observed and learned.
+            if comps[0] == ".config" {
+                let rest = &comps[1..];
+                return (!rest.is_empty()).then(|| bucket_below(&[".config"], rest));
+            }
+            if comps.len() >= 3 && comps[0] == ".local" && comps[1] == "share" {
+                let rest = &comps[2..];
+                return (!rest.is_empty()).then(|| bucket_below(&[".local", "share"], rest));
+            }
+            if comps.len() >= 5 && comps[0] == ".var" && comps[1] == "app" && matches!(comps[3], "data" | "config") {
+                let rest = &comps[4..];
+                return (!rest.is_empty()).then(|| bucket_below(&[".var", "app", comps[2], comps[3]], rest));
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -404,7 +507,7 @@ pub fn learn_observations(changed: &[PathBuf], roots: &GameRoots, features: &Eng
     let mut out: Vec<LearnedObservation> = Vec::new();
     for path in changed {
         let Some((root, rel)) = precise::map_host_path(path, roots) else { continue };
-        if root != "prefix" && root != "install" {
+        if root != "prefix" && root != "install" && root != "home" {
             continue;
         }
         if !save_like(&rel) {
@@ -552,6 +655,65 @@ mod tests {
         ];
         let obs = learn_observations(&changed, &r, &EngineFeatures::default());
         assert!(obs.is_empty());
+    }
+
+    #[test]
+    fn learns_home_xdg_folders_under_their_game_bucket() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = GameRoots { home: dir.path().join("home").to_string_lossy().into_owned(), windows_game: false, ..Default::default() };
+        let changed =
+            vec![dir.path().join("home/.config/My Game/saves/slot1.sav"), dir.path().join("home/.local/share/My Game/profile.sav")];
+        let obs = learn_observations(&changed, &r, &EngineFeatures::default());
+        assert_eq!(obs.len(), 2, "{obs:?}");
+        assert!(obs.iter().any(|o| o.root == "home" && o.path == ".config/My Game/saves"), "{obs:?}");
+        assert!(obs.iter().any(|o| o.root == "home" && o.path == ".local/share/My Game"), "{obs:?}");
+    }
+
+    #[test]
+    fn capture_records_home_save_folders_and_reports_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let save_dir = home.join(".config/My Game/saves");
+        fs::create_dir_all(&save_dir).unwrap();
+        for name in ["a.sav", "b.sav", "c.sav"] {
+            fs::write(save_dir.join(name), b"1234").unwrap();
+        }
+        let roots = GameRoots { home: home.to_string_lossy().into_owned(), windows_game: false, ..Default::default() };
+        let game = SavesGame { app_name: "mygame".into(), title: "My Game".into(), runner: "sideload".into(), steam_app_id: None };
+
+        let full = capture_with_limits(&game, &roots, Limits::default());
+        assert!(!full.truncated(), "{:?}", full.limits);
+        assert_eq!(full.files.len(), 3);
+
+        let capped = capture_with_limits(
+            &game,
+            &roots,
+            Limits { max_files: 1, max_entries_per_dir: MAX_ENTRIES_PER_DIR, hash_total_budget: HASH_TOTAL_BUDGET },
+        );
+        assert!(capped.limits.files_capped);
+        assert!(capped.truncated());
+        assert_eq!(capped.files.len(), 1);
+
+        let budget = capture_with_limits(
+            &game,
+            &roots,
+            Limits { max_files: MAX_FILES, max_entries_per_dir: MAX_ENTRIES_PER_DIR, hash_total_budget: 2 },
+        );
+        assert!(budget.limits.hash_budget_exhausted, "{:?}", budget.limits);
+        assert!(budget.files.values().all(|meta| meta.hash.is_none()));
+
+        let entries = capture_with_limits(
+            &game,
+            &roots,
+            Limits { max_files: MAX_FILES, max_entries_per_dir: 1, hash_total_budget: HASH_TOTAL_BUDGET },
+        );
+        assert!(entries.limits.dirs_truncated >= 1, "{:?}", entries.limits);
+
+        let mut deep = Snapshot::default();
+        let mut hash_budget = 0;
+        record_dir(&mut deep, dir.path(), 13, &mut hash_budget, &Limits::default());
+        assert!(deep.limits.depth_capped);
+        assert!(deep.truncated());
     }
 
     #[test]
