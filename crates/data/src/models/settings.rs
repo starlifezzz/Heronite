@@ -113,7 +113,7 @@ pub struct LudusaviSettings {
     pub extra: Extra,
 }
 
-pub use heronite_saves::config::{GameLastBackup, LearnedSavePath, SavesGamePaths, SavesMode, SavesPath, SavesSettings};
+pub use heronite_saves::config::{GameLastBackup, LearnedSavePath, SavesGamePaths, SavesMode, SavesPath, SavesRegistryPath, SavesSettings};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

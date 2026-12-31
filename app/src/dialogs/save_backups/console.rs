@@ -110,13 +110,18 @@ impl SaveBackupsView {
                     }
                     rows.push(Row::toggle("sb-group", tr!("Game saves"), g.selected).desc(desc));
                 }
+                if !plan.registry.is_empty() {
+                    let all = plan.registry.iter().all(|r| r.selected);
+                    let desc = plan.registry.iter().map(|r| r.display.clone()).collect::<Vec<_>>().join(" \u{b7} ");
+                    rows.push(Row::toggle("sb-registry", tr!("Registry"), all).desc(desc));
+                }
                 for (i, (display, reason)) in plan.unresolved.iter().enumerate() {
                     rows.push(
                         Row::info(SharedString::from(format!("sb-unresolved-{i}")), format!("{display} \u{2014} {reason}"), "").danger(),
                     );
                 }
                 rows.push(Row::header(""));
-                let selected = plan.selected().count();
+                let selected = plan.selected().count() + plan.selected_registry().count();
                 rows.push(
                     Row::action("sb-confirm", trn!(selected, "Restore {n} file", "Restore {n} files"))
                         .icon(Icon::Replay)
@@ -127,7 +132,8 @@ impl SaveBackupsView {
             }
             Stage::Restoring => rows.push(Row::info("sb-restoring", tr!("Restoring the save…"), "")),
             Stage::Done(outcome) => {
-                rows.push(Row::info("sb-written", trn!(outcome.written, "Restored {n} file.", "Restored {n} files."), ""));
+                let restored = outcome.written + outcome.registry_written;
+                rows.push(Row::info("sb-written", trn!(restored, "Restored {n} file.", "Restored {n} files."), ""));
                 if outcome.unchanged > 0 {
                     rows.push(Row::info("sb-same", trn!(outcome.unchanged, "{n} was already the same.", "{n} were already the same."), ""));
                 }
@@ -220,6 +226,7 @@ impl SaveBackupsView {
                     }
                 }
                 "sb-group" => self.toggle_all(cx),
+                "sb-registry" => self.toggle_registry_all(cx),
                 _ => {}
             },
             Outcome::Activate(id) => match id.as_ref() {

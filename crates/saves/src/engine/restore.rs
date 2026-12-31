@@ -6,13 +6,15 @@
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
 use super::backup::{InFlight, SavesGame};
 use super::legacy;
 use super::list::{BackupEntry, BackupFormat};
-use super::manifest::{self, Manifest, ManifestFile};
+use super::manifest::{self, Manifest, ManifestFile, ManifestRegistry};
+use super::registry::{self, RegistryBackend, RegistryHive, RegistryKey, RegistrySnapshot};
 use super::roots::{self, GameRoots};
 use crate::host::SavesHost;
 
@@ -127,14 +129,45 @@ pub struct PlannedFile {
     pub(crate) source: SourceRef,
 }
 
+/// A shared registry backend carried by a restore plan.
+#[derive(Clone)]
+pub(crate) struct SharedRegistry(Arc<dyn RegistryBackend>);
+
+impl std::fmt::Debug for SharedRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RegistryBackend")
+    }
+}
+
+/// One registry key subtree of the previewed restore.
+#[derive(Debug, Clone)]
+pub struct PlannedRegistry {
+    /// Display path: `HKEY_CURRENT_USER\Software\Game`.
+    pub display: String,
+    pub hive: RegistryHive,
+    /// Key path below the hive root (back slashes).
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    /// The verified snapshot to put back.
+    pub snapshot: RegistrySnapshot,
+    /// What the key holds now; `None` when it does not exist yet.
+    pub current: Option<Vec<RegistryKey>>,
+    pub status: RestoreStatus,
+    pub selected: bool,
+}
+
 /// A previewed restore.
 #[derive(Debug, Clone)]
 pub struct RestorePlan {
     pub backup: BackupEntry,
     pub target: RestoreTarget,
     pub files: Vec<PlannedFile>,
+    /// Registry key subtrees of the backup.
+    pub registry: Vec<PlannedRegistry>,
     /// Files whose location could not be mapped to the current setup.
     pub unresolved: Vec<(String, String)>,
+    pub(crate) registry_backend: Option<SharedRegistry>,
 }
 
 impl RestorePlan {
@@ -142,9 +175,18 @@ impl RestorePlan {
         self.files.iter().filter(|f| f.selected)
     }
 
+    pub fn selected_registry(&self) -> impl Iterator<Item = &PlannedRegistry> {
+        self.registry.iter().filter(|r| r.selected)
+    }
+
     /// Files that would replace different ones on disk.
     pub fn overwrites(&self) -> usize {
         self.selected().filter(|f| f.status == RestoreStatus::Replaced).count()
+    }
+
+    /// Whether anything is selected to restore.
+    pub fn has_selection(&self) -> bool {
+        self.selected().next().is_some() || self.selected_registry().next().is_some()
     }
 }
 
@@ -153,9 +195,11 @@ impl RestorePlan {
 pub struct RestoreOutcome {
     /// Files written (new or replaced).
     pub written: usize,
+    /// Registry keys written (new or replaced).
+    pub registry_written: usize,
     /// Already identical, left alone.
     pub unchanged: usize,
-    /// `(path, error)` of files that could not be written.
+    /// `(path, error)` of files and registry keys that could not be written.
     pub failed: Vec<(String, String)>,
     /// The copy to undo it with (`None` when nothing was written).
     pub undo: Option<undo::UndoRecord>,
@@ -295,6 +339,16 @@ fn target_status(target: &Path, sha256: &str) -> RestoreStatus {
 }
 
 pub fn plan_from_manifest(mf: &Manifest, dir: &Path, entry: &BackupEntry, target: &RestoreTarget) -> RestorePlan {
+    plan_from_manifest_with_backend(mf, dir, entry, target, None)
+}
+
+pub fn plan_from_manifest_with_backend(
+    mf: &Manifest,
+    dir: &Path,
+    entry: &BackupEntry,
+    target: &RestoreTarget,
+    backend: Option<&Arc<dyn RegistryBackend>>,
+) -> RestorePlan {
     let mut files = Vec::new();
     let mut unresolved = Vec::new();
     for f in &mf.files {
@@ -328,7 +382,102 @@ pub fn plan_from_manifest(mf: &Manifest, dir: &Path, entry: &BackupEntry, target
             source: SourceRef::Stored { path: dir.join(stored), compression: f.compression.clone() },
         });
     }
-    RestorePlan { backup: entry.clone(), target: target.clone(), files, unresolved }
+    let mut registry = Vec::new();
+    for r in &mf.registry {
+        let fallback = format!("{}\\{}", r.hive, r.path);
+        let Some(hive) = RegistryHive::parse(&r.hive) else {
+            unresolved.push((fallback, "unknown registry hive in the backup".into()));
+            continue;
+        };
+        let Some(key_path) = registry::normalize_key_path(&r.path) else {
+            unresolved.push((fallback, "invalid registry key path in the backup".into()));
+            continue;
+        };
+        let display = hive.display_path(&key_path);
+        let Some(stored) = manifest::registry_stored_rel(&r.stored) else {
+            unresolved.push((display, "unsafe registry path in the backup".into()));
+            continue;
+        };
+        let stored_path = dir.join(stored);
+        let bytes = match fs::read(&stored_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                unresolved.push((display, format!("the registry snapshot is missing or unreadable: {e}")));
+                continue;
+            }
+        };
+        if bytes.len() as u64 != r.size {
+            unresolved.push((display, format!("the registry snapshot has {} bytes but the manifest records {}", bytes.len(), r.size)));
+            continue;
+        }
+        if !r.sha256.is_empty() && manifest::sha256_bytes(&bytes) != r.sha256.to_ascii_lowercase() {
+            unresolved.push((display, "the registry snapshot does not match the checksum in its manifest".into()));
+            continue;
+        }
+        let snapshot: RegistrySnapshot = match serde_json::from_slice(&bytes) {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                unresolved.push((display, "the registry snapshot cannot be read".into()));
+                continue;
+            }
+        };
+        let snapshot = match registry::validated_snapshot(&snapshot) {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                unresolved.push((display, e));
+                continue;
+            }
+        };
+        let same_root = snapshot.hive() == Some(hive) && snapshot.normalized_path().is_some_and(|p| p.eq_ignore_ascii_case(&key_path));
+        if !same_root {
+            unresolved.push((display, "the registry snapshot does not match the manifest".into()));
+            continue;
+        }
+        let Some(backend) = backend else {
+            let why =
+                if target.missing_prefix() { "the game's prefix does not exist yet" } else { "registry keys cannot be restored here" };
+            unresolved.push((display, why.into()));
+            continue;
+        };
+        let current = match backend.read_key(hive, &key_path) {
+            Ok(current) => current,
+            Err(e) => {
+                unresolved.push((display, e));
+                continue;
+            }
+        };
+        let status = match &current {
+            None => RestoreStatus::New,
+            Some(keys) => {
+                let mut now = RegistrySnapshot { hive: hive.as_str().into(), path: key_path.clone(), keys: keys.clone() };
+                now.normalize();
+                if now.keys == snapshot.keys {
+                    RestoreStatus::Unchanged
+                } else {
+                    RestoreStatus::Replaced
+                }
+            }
+        };
+        registry.push(PlannedRegistry {
+            display,
+            hive,
+            path: key_path,
+            size: r.size,
+            sha256: r.sha256.clone(),
+            snapshot,
+            current,
+            status,
+            selected: true,
+        });
+    }
+    RestorePlan {
+        backup: entry.clone(),
+        target: target.clone(),
+        files,
+        registry,
+        unresolved,
+        registry_backend: backend.map(|b| SharedRegistry(b.clone())),
+    }
 }
 
 pub fn plan_from_legacy(backup: &legacy::LegacyBackup, entry: &BackupEntry, target: &RestoreTarget) -> RestorePlan {
@@ -351,7 +500,7 @@ pub fn plan_from_legacy(backup: &legacy::LegacyBackup, entry: &BackupEntry, targ
             Err(e) => unresolved.push((lf.original.clone(), e)),
         }
     }
-    RestorePlan { backup: entry.clone(), target: target.clone(), files, unresolved }
+    RestorePlan { backup: entry.clone(), target: target.clone(), files, registry: Vec::new(), unresolved, registry_backend: None }
 }
 
 /// Previews the restore: where each file of the backup lands in the game's
@@ -360,6 +509,7 @@ pub fn plan_restore(host: &dyn SavesHost, game: &SavesGame, entry: &BackupEntry)
     let roots = roots::game_roots(host, game);
     let mut target = target_from_roots(&roots);
     target.extra_absolute = absolute_restore_bases(host, game, &roots);
+    let backend = host.registry_backend(game);
     match entry.format {
         BackupFormat::Own | BackupFormat::LegacyScript => {
             let dir = entry.path.clone();
@@ -367,7 +517,7 @@ pub fn plan_restore(host: &dyn SavesHost, game: &SavesGame, entry: &BackupEntry)
             if !manifest.is_valid() {
                 return Err("the backup's manifest has an unsupported version".into());
             }
-            Ok(plan_from_manifest(&manifest, &dir, entry, &target))
+            Ok(plan_from_manifest_with_backend(&manifest, &dir, entry, &target, backend.as_ref()))
         }
         BackupFormat::LegacyLudusavi => {
             let game_dir =
@@ -491,10 +641,16 @@ fn manifest_location(target: &RestoreTarget, path: &Path) -> Option<(String, Str
     None
 }
 
-/// Saves the files the restore is about to replace as a `pre-restore` backup
-/// in `game_dir` (the game's backup folder). Returns its folder, or `None`
-/// when none of the files exists yet.
-fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile], app_name: &str) -> Result<Option<PathBuf>, String> {
+/// Saves the files and registry keys the restore is about to replace as a
+/// `pre-restore` backup in `game_dir` (the game's backup folder). Returns its
+/// folder, or `None` when none of them exists yet.
+fn pre_restore_backup(
+    plan: &RestorePlan,
+    game_dir: &Path,
+    files: &[&PlannedFile],
+    registry_items: &[&PlannedRegistry],
+    app_name: &str,
+) -> Result<Option<PathBuf>, String> {
     let existing: Vec<(&PlannedFile, String, String)> = files
         .iter()
         .filter(|f| f.target.is_file())
@@ -504,7 +660,8 @@ fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile
             Ok((*f, root, rel))
         })
         .collect::<Result<_, String>>()?;
-    if existing.is_empty() {
+    let existing_registry: Vec<&PlannedRegistry> = registry_items.iter().copied().filter(|r| r.current.is_some()).collect();
+    if existing.is_empty() && existing_registry.is_empty() {
         return Ok(None);
     }
     super::retention::remove_incomplete_backups(game_dir);
@@ -519,6 +676,27 @@ fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile
                 manifest::copy_file_hashing(&f.target, &dir.join(stored)).map_err(|e| format!("copying {}: {e}", f.target.display()))?;
             saved.push(ManifestFile { root: root.clone(), rel: rel.clone(), size, mtime_ns, sha256, compression: String::new() });
         }
+        let mut saved_registry = Vec::with_capacity(existing_registry.len());
+        for (i, r) in existing_registry.iter().enumerate() {
+            let snapshot =
+                RegistrySnapshot { hive: r.hive.as_str().to_owned(), path: r.path.clone(), keys: r.current.clone().unwrap_or_default() };
+            let snapshot = registry::validated_snapshot(&snapshot).map_err(|e| format!("saving {} before restoring it: {e}", r.display))?;
+            let bytes = registry::snapshot_bytes(&snapshot).map_err(|e| format!("saving {} before restoring it: {e}", r.display))?;
+            let stored = format!("{i}.json");
+            let rel = manifest::registry_stored_rel(&stored).ok_or_else(|| format!("unsafe registry path {stored}"))?;
+            let dst = dir.join(&rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+            }
+            manifest::write_bytes_atomic(&dst, &bytes).map_err(|e| format!("saving the registry key {}: {e}", r.display))?;
+            saved_registry.push(ManifestRegistry {
+                hive: snapshot.hive,
+                path: snapshot.path,
+                stored,
+                size: bytes.len() as u64,
+                sha256: manifest::sha256_bytes(&bytes),
+            });
+        }
         let manifest = Manifest {
             format: manifest::FORMAT,
             app: if plan.backup.app.is_empty() { app_name.to_string() } else { plan.backup.app.clone() },
@@ -527,6 +705,7 @@ fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile
             mode: "pre-restore".into(),
             roots: manifest_roots(&plan.target),
             files: saved,
+            registry: saved_registry,
             writer: manifest::WRITER.into(),
             comment: String::new(),
             locked: false,
@@ -542,10 +721,10 @@ fn pre_restore_backup(plan: &RestorePlan, game_dir: &Path, files: &[&PlannedFile
     }
 }
 
-/// Restores the selected files of `plan`, after copying what they replace
-/// to the undo folder (`undo_root`, under `app_name`). With
-/// `pre_restore_dir` (the game's backup folder) the files it replaces are
-/// also saved as a `pre-restore` backup first.
+/// Restores the selected files and registry keys of `plan`, after copying
+/// what they replace to the undo folder (`undo_root`, under `app_name`). With
+/// `pre_restore_dir` (the game's backup folder) what they replace is also
+/// saved as a `pre-restore` backup first.
 pub fn apply_restore(
     plan: &RestorePlan,
     undo_root: &Path,
@@ -556,22 +735,45 @@ pub fn apply_restore(
         return Err(RestoreError::Busy);
     };
     let selected: Vec<&PlannedFile> = plan.selected().collect();
-    if selected.is_empty() {
+    let selected_registry: Vec<&PlannedRegistry> = plan.selected_registry().collect();
+    if selected.is_empty() && selected_registry.is_empty() {
         return Err(RestoreError::NoFiles);
     }
     let to_write: Vec<&PlannedFile> = selected.iter().copied().filter(|f| f.status != RestoreStatus::Unchanged).collect();
-    let unchanged = selected.len() - to_write.len();
-    if to_write.is_empty() {
-        return Ok(RestoreOutcome { written: 0, unchanged, failed: Vec::new(), undo: None, pre_restore: None });
+    let registry_to_write: Vec<&PlannedRegistry> =
+        selected_registry.iter().copied().filter(|r| r.status != RestoreStatus::Unchanged).collect();
+    let unchanged = (selected.len() - to_write.len()) + (selected_registry.len() - registry_to_write.len());
+    if to_write.is_empty() && registry_to_write.is_empty() {
+        return Ok(RestoreOutcome { written: 0, registry_written: 0, unchanged, failed: Vec::new(), undo: None, pre_restore: None });
     }
+    let registry_backend: Option<&dyn RegistryBackend> = if registry_to_write.is_empty() {
+        None
+    } else {
+        match &plan.registry_backend {
+            Some(backend) => Some(backend.0.as_ref()),
+            None => return Err(RestoreError::Message("the registry keys cannot be restored here".into())),
+        }
+    };
     let pre_restore = match pre_restore_dir {
-        Some(dir) => pre_restore_backup(plan, dir, &to_write, app_name).map_err(RestoreError::Message)?,
+        Some(dir) => pre_restore_backup(plan, dir, &to_write, &registry_to_write, app_name).map_err(RestoreError::Message)?,
         None => None,
     };
     let targets: Vec<String> = to_write.iter().map(|f| f.target.to_string_lossy().into_owned()).collect();
-    let record = undo::snapshot(undo_root, app_name, &plan.backup.title, &plan.backup.id, &targets)
+    let wine_prefix = registry_backend.and_then(|b| b.wine_prefix()).map(|p| p.to_string_lossy().into_owned());
+    let undo_registry: Vec<undo::UndoRegistry> = registry_to_write
+        .iter()
+        .map(|r| undo::UndoRegistry {
+            hive: r.hive.as_str().to_owned(),
+            path: r.path.clone(),
+            display: r.display.clone(),
+            keys: r.current.clone(),
+            wine_prefix: wine_prefix.clone(),
+        })
+        .collect();
+    let record = undo::snapshot_with_registry(undo_root, app_name, &plan.backup.title, &plan.backup.id, &targets, &undo_registry)
         .map_err(|e| RestoreError::Message(format!("{e:#}")))?;
     let mut written = 0;
+    let mut registry_written = 0;
     let mut failed = Vec::new();
     for f in to_write {
         match write_planned(f) {
@@ -579,8 +781,17 @@ pub fn apply_restore(
             Err(e) => failed.push((f.target.to_string_lossy().into_owned(), e.to_string())),
         }
     }
+    if let Some(backend) = registry_backend {
+        for r in &registry_to_write {
+            match backend.write_key(r.hive, &r.path, Some(&r.snapshot.keys)) {
+                Ok(()) => registry_written += 1,
+                Err(e) => failed.push((r.display.clone(), e)),
+            }
+        }
+    }
     Ok(RestoreOutcome {
         written,
+        registry_written,
         unchanged,
         failed,
         undo: Some(record),
@@ -595,6 +806,8 @@ pub mod undo {
 
     use anyhow::{Context, Result};
     use serde::{Deserialize, Serialize};
+
+    use crate::engine::registry::{self, RegistryBackend, RegistryHive, RegistryKey, RegistrySnapshot};
 
     /// Undo copies kept per game.
     pub const KEEP: usize = 3;
@@ -611,6 +824,27 @@ pub mod undo {
         pub sha256: String,
     }
 
+    /// One registry key subtree a restore replaced, so undo can put its
+    /// previous state back.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct UndoRegistry {
+        /// Display path (`HKEY_CURRENT_USER\Software\Game`).
+        #[serde(default)]
+        pub display: String,
+        /// `HKCU` or `HKLM`.
+        pub hive: String,
+        /// Key path below the hive root.
+        pub path: String,
+        /// Previous keys of the subtree; `None` when the key did not exist.
+        #[serde(default)]
+        pub keys: Option<Vec<RegistryKey>>,
+        /// Wine prefix when the restore wrote a Wine registry, so undo can
+        /// find the registry files again without a host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wine_prefix: Option<String>,
+    }
+
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct UndoRecord {
@@ -622,6 +856,9 @@ pub mod undo {
         pub game_name: String,
         pub backup_id: String,
         pub entries: Vec<UndoEntry>,
+        /// Registry key subtrees the restore replaced.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub registry: Vec<UndoRegistry>,
     }
 
     fn game_key(app_name: &str) -> String {
@@ -635,6 +872,19 @@ pub mod undo {
 
     /// Copies the files at `targets` that exist and records the others.
     pub fn snapshot(root: &Path, app_name: &str, game_name: &str, backup_id: &str, targets: &[String]) -> Result<UndoRecord> {
+        snapshot_with_registry(root, app_name, game_name, backup_id, targets, &[])
+    }
+
+    /// Copies the files at `targets` and records the registry keys a restore
+    /// replaced, so both can be put back together.
+    pub fn snapshot_with_registry(
+        root: &Path,
+        app_name: &str,
+        game_name: &str,
+        backup_id: &str,
+        targets: &[String],
+        registry: &[UndoRegistry],
+    ) -> Result<UndoRecord> {
         let game_dir = root.join(game_key(app_name));
         let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
         let dir = game_dir.join(&stamp);
@@ -645,6 +895,7 @@ pub mod undo {
                 game_name: game_name.into(),
                 backup_id: backup_id.into(),
                 entries,
+                registry: registry.to_vec(),
             };
             fs::write(dir.join("undo.json"), serde_json::to_string_pretty(&record)?)?;
             Ok(record)
@@ -719,6 +970,14 @@ pub mod undo {
     /// drops the copy. Copies are checked against their recorded SHA-256
     /// first, so a damaged copy leaves every target untouched.
     pub fn undo(record: &UndoRecord) -> Result<usize> {
+        undo_with(record, None)
+    }
+
+    /// Puts the files and registry keys of an undo copy back. `backend`
+    /// restores registry keys through the host (`WindowsRegistry`); Wine
+    /// registry keys recorded with their prefix use that prefix when no
+    /// backend is given.
+    pub fn undo_with(record: &UndoRecord, backend: Option<&dyn RegistryBackend>) -> Result<usize> {
         for e in &record.entries {
             let Some(name) = &e.stored else { continue };
             if e.sha256.is_empty() {
@@ -729,6 +988,24 @@ pub mod undo {
             if actual != e.sha256 {
                 anyhow::bail!("the undo copy of {} does not match what was saved", e.target);
             }
+        }
+        let mut prepared = Vec::with_capacity(record.registry.len());
+        for r in &record.registry {
+            let hive =
+                RegistryHive::parse(&r.hive).ok_or_else(|| anyhow::anyhow!("unknown registry hive '{}' in the undo copy", r.hive))?;
+            let path = registry::normalize_key_path(&r.path)
+                .ok_or_else(|| anyhow::anyhow!("invalid registry key path '{}' in the undo copy", r.path))?;
+            let want = match &r.keys {
+                Some(keys) => {
+                    let snapshot = RegistrySnapshot { hive: hive.as_str().to_owned(), path: path.clone(), keys: keys.clone() };
+                    Some(registry::validated_snapshot(&snapshot).map_err(|e| anyhow::anyhow!("{e}"))?.keys)
+                }
+                None => None,
+            };
+            if backend.is_none() && r.wine_prefix.as_deref().is_none_or(str::is_empty) {
+                anyhow::bail!("the registry keys of this restore cannot be undone here");
+            }
+            prepared.push((r, hive, path, want));
         }
         let mut done = 0;
         for e in &record.entries {
@@ -762,6 +1039,31 @@ pub mod undo {
                 None => {}
             }
         }
+        for (r, hive, path, want) in prepared {
+            let owned;
+            let backend: &dyn RegistryBackend = match backend {
+                Some(backend) => backend,
+                None => {
+                    owned = registry::WineRegistry::new(r.wine_prefix.as_deref().unwrap_or_default());
+                    &owned
+                }
+            };
+            let current = backend.read_key(hive, &path).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let same = match (&want, &current) {
+                (None, None) => true,
+                (Some(want), Some(current)) => {
+                    let mut now = RegistrySnapshot { hive: hive.as_str().to_owned(), path: path.clone(), keys: current.clone() };
+                    now.normalize();
+                    &now.keys == want
+                }
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            backend.write_key(hive, &path, want.as_deref()).map_err(|e| anyhow::anyhow!("restoring {}: {e}", r.display))?;
+            done += 1;
+        }
         discard(record);
         Ok(done)
     }
@@ -778,6 +1080,7 @@ pub mod undo {
 mod tests {
     use super::*;
 
+    use crate::engine::registry::{MemoryRegistry, RegistryData, RegistryValue, WineRegistry};
     use crate::engine::IN_FLIGHT_TEST_LOCK;
 
     fn entry(format: BackupFormat, id: &str, path: &Path) -> BackupEntry {
@@ -1220,7 +1523,9 @@ mod tests {
             backup: entry(BackupFormat::Own, "b1", dir.path()),
             target: RestoreTarget::default(),
             files: Vec::new(),
+            registry: Vec::new(),
             unresolved: Vec::new(),
+            registry_backend: None,
         };
         let err = apply_restore(&plan, &dir.path().join("undo"), "deadcell", None).unwrap_err();
         assert_eq!(err, RestoreError::Busy);
@@ -1462,5 +1767,201 @@ mod tests {
             plan_from_legacy(&backup, &entry(BackupFormat::LegacyLudusavi, "backup-1.zip", &game_dir), &RestoreTarget::default());
         assert!(no_prefix.files.is_empty());
         assert_eq!(no_prefix.unresolved.len(), 2);
+    }
+    fn write_registry_backup(dir: &Path, hive: RegistryHive, path: &str, keys: Vec<RegistryKey>) -> ManifestRegistry {
+        let mut snapshot = RegistrySnapshot { hive: hive.as_str().to_owned(), path: path.to_owned(), keys };
+        snapshot.normalize();
+        let snapshot = registry::validated_snapshot(&snapshot).unwrap();
+        let bytes = registry::snapshot_bytes(&snapshot).unwrap();
+        fs::create_dir_all(dir.join("registry")).unwrap();
+        fs::write(dir.join("registry/0.json"), &bytes).unwrap();
+        ManifestRegistry {
+            hive: snapshot.hive,
+            path: snapshot.path,
+            stored: "0.json".into(),
+            size: bytes.len() as u64,
+            sha256: manifest::sha256_bytes(&bytes),
+        }
+    }
+
+    fn game_key(key: &str) -> RegistryKey {
+        RegistryKey { path: key.into(), values: Vec::new() }
+    }
+
+    #[test]
+    fn registry_restore_writes_keys_saves_pre_restore_and_undo_puts_them_back() {
+        let _serial = in_flight_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup");
+        let undo_root = dir.path().join("undo");
+        let game_dir = dir.path().join("backups/Game [g]");
+        let hive = RegistryHive::CurrentUser;
+        let root = r"Software\Game";
+        let new_keys = vec![
+            RegistryKey { path: root.into(), values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("new".into()) }] },
+            RegistryKey {
+                path: r"Software\Game\Child".into(),
+                values: vec![RegistryValue { name: "Count".into(), data: RegistryData::Dword(2) }],
+            },
+        ];
+        let mreg = write_registry_backup(&backup, hive, root, new_keys.clone());
+        let mf = Manifest { format: manifest::FORMAT, registry: vec![mreg], ..Default::default() };
+
+        let memory = Arc::new(MemoryRegistry::new());
+        memory
+            .upsert(
+                hive,
+                RegistryKey {
+                    path: root.into(),
+                    values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("old".into()) }],
+                },
+            )
+            .unwrap();
+        memory.upsert(hive, game_key(r"Software\Other")).unwrap();
+        let backend: Arc<dyn RegistryBackend> = memory.clone();
+        let target = RestoreTarget::default();
+        let backup_entry = entry(BackupFormat::Own, "b1", &backup);
+        let plan = plan_from_manifest_with_backend(&mf, &backup, &backup_entry, &target, Some(&backend));
+        assert!(plan.files.is_empty());
+        assert!(plan.unresolved.is_empty(), "{:?}", plan.unresolved);
+        assert_eq!(plan.registry.len(), 1);
+        assert_eq!(plan.registry[0].display, r"HKEY_CURRENT_USER\Software\Game");
+        assert_eq!(plan.registry[0].status, RestoreStatus::Replaced);
+        assert!(plan.has_selection());
+
+        // Without the backend the registry cannot be restored, and the plan says why.
+        let no_backend = plan_from_manifest_with_backend(&mf, &backup, &backup_entry, &target, None);
+        assert!(no_backend.registry.is_empty());
+        assert_eq!(no_backend.unresolved.len(), 1, "{:?}", no_backend.unresolved);
+        assert!(no_backend.unresolved[0].1.contains("cannot be restored here"), "{:?}", no_backend.unresolved);
+
+        // A plan with only a deselected registry key counts as nothing to restore.
+        let mut deselected = plan.clone();
+        deselected.registry[0].selected = false;
+        assert_eq!(apply_restore(&deselected, &undo_root, "deadcell", None).unwrap_err(), RestoreError::NoFiles);
+
+        let outcome = apply_restore(&plan, &undo_root, "deadcell", Some(&game_dir)).unwrap();
+        assert_eq!(outcome.written, 0);
+        assert_eq!(outcome.registry_written, 1);
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        let mut expected = RegistrySnapshot { hive: "HKCU".into(), path: root.into(), keys: new_keys };
+        expected.normalize();
+        assert_eq!(memory.snapshot(hive, root), Some(expected));
+        assert!(memory.snapshot(hive, r"Software\Other").is_some(), "unrelated keys are left alone");
+
+        let pre_path = PathBuf::from(outcome.pre_restore.expect("pre-restore backup"));
+        let saved = manifest::read_manifest(&pre_path).unwrap();
+        assert_eq!(saved.mode, "pre-restore");
+        assert_eq!(saved.registry.len(), 1, "{:?}", saved.registry);
+        assert_eq!(saved.registry[0].hive, "HKCU");
+        assert_eq!(saved.registry[0].path, root);
+        let saved_snapshot: RegistrySnapshot = serde_json::from_slice(&fs::read(pre_path.join("registry/0.json")).unwrap()).unwrap();
+        assert_eq!(saved_snapshot.keys.len(), 1);
+        assert_eq!(saved_snapshot.keys[0].values[0].data, RegistryData::Sz("old".into()));
+
+        let record = outcome.undo.expect("undo record");
+        assert_eq!(record.registry.len(), 1);
+        assert_eq!(record.registry[0].display, r"HKEY_CURRENT_USER\Software\Game");
+        assert!(record.registry[0].keys.is_some());
+        assert_eq!(record.registry[0].wine_prefix, None);
+        assert_eq!(undo::undo_with(&record, Some(backend.as_ref())).unwrap(), 1);
+        let mut old = RegistrySnapshot {
+            hive: "HKCU".into(),
+            path: root.into(),
+            keys: vec![RegistryKey {
+                path: root.into(),
+                values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("old".into()) }],
+            }],
+        };
+        old.normalize();
+        assert_eq!(memory.snapshot(hive, root), Some(old));
+        assert!(memory.snapshot(hive, r"Software\Other").is_some());
+    }
+
+    #[test]
+    fn registry_plan_catches_corrupt_or_missing_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup");
+        let hive = RegistryHive::CurrentUser;
+        let root = r"Software\Game";
+        let keys = vec![RegistryKey {
+            path: root.into(),
+            values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("new".into()) }],
+        }];
+        let mreg = write_registry_backup(&backup, hive, root, keys);
+        let mf = Manifest { format: manifest::FORMAT, registry: vec![mreg], ..Default::default() };
+        let target = RestoreTarget::default();
+        let backup_entry = entry(BackupFormat::Own, "b1", &backup);
+        let memory = Arc::new(MemoryRegistry::new());
+        let backend: Arc<dyn RegistryBackend> = memory.clone();
+
+        // Same-size corruption: the checksum recorded in the manifest does not match.
+        let stored = backup.join("registry/0.json");
+        let text = fs::read_to_string(&stored).unwrap();
+        fs::write(&stored, text.replace("new", "nex")).unwrap();
+        let plan = plan_from_manifest_with_backend(&mf, &backup, &backup_entry, &target, Some(&backend));
+        assert!(plan.registry.is_empty());
+        assert_eq!(plan.unresolved.len(), 1, "{:?}", plan.unresolved);
+        assert!(plan.unresolved[0].1.contains("checksum"), "{:?}", plan.unresolved);
+
+        // Missing snapshot file.
+        fs::remove_file(&stored).unwrap();
+        let plan = plan_from_manifest_with_backend(&mf, &backup, &backup_entry, &target, Some(&backend));
+        assert!(plan.registry.is_empty());
+        assert_eq!(plan.unresolved.len(), 1, "{:?}", plan.unresolved);
+        assert!(plan.unresolved[0].1.contains("missing or unreadable"), "{:?}", plan.unresolved);
+    }
+
+    #[test]
+    fn wine_registry_restore_and_undo_uses_the_recorded_prefix() {
+        let _serial = in_flight_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("backup");
+        let undo_root = dir.path().join("undo");
+        let prefix = dir.path().join("prefix");
+        fs::create_dir_all(&prefix).unwrap();
+        let fixture = "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n\n[Software\\\\Game] 1700000000\n#time=1d2e3f\n\"Save\"=\"old\"\n\n[Unrelated\\\\Key] 1700000000\n#time=1d2e3f\n\"Keep\"=\"yes\"\n";
+        fs::write(prefix.join("user.reg"), fixture).unwrap();
+        let hive = RegistryHive::CurrentUser;
+        let root = r"Software\Game";
+        let keys = vec![RegistryKey {
+            path: root.into(),
+            values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("hero".into()) }],
+        }];
+        let mreg = write_registry_backup(&backup, hive, root, keys);
+        let mf = Manifest { format: manifest::FORMAT, registry: vec![mreg], ..Default::default() };
+        let wine = Arc::new(WineRegistry::new(&prefix));
+        let backend: Arc<dyn RegistryBackend> = wine.clone();
+        let target = RestoreTarget { prefix: Some(prefix.clone()), ..Default::default() };
+        let plan = plan_from_manifest_with_backend(&mf, &backup, &entry(BackupFormat::Own, "b1", &backup), &target, Some(&backend));
+        assert!(plan.unresolved.is_empty(), "{:?}", plan.unresolved);
+        assert_eq!(plan.registry.len(), 1);
+        assert_eq!(plan.registry[0].status, RestoreStatus::Replaced);
+
+        let outcome = apply_restore(&plan, &undo_root, "deadcell", None).unwrap();
+        assert_eq!(outcome.registry_written, 1, "{outcome:?}");
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        let text = fs::read_to_string(prefix.join("user.reg")).unwrap();
+        assert!(text.contains("\"Save\"=\"hero\""), "{text}");
+        assert!(text.contains("[Unrelated\\\\Key]"), "{text}");
+        assert!(text.contains("\"Keep\"=\"yes\""), "{text}");
+
+        let record = outcome.undo.expect("undo record");
+        assert_eq!(record.registry.len(), 1);
+        assert_eq!(record.registry[0].wine_prefix.as_deref(), Some(prefix.to_string_lossy().as_ref()));
+        assert_eq!(undo::undo(&record).unwrap(), 1);
+        let text = fs::read_to_string(prefix.join("user.reg")).unwrap();
+        assert!(text.contains("\"Save\"=\"old\""), "{text}");
+        assert!(text.contains("\"Keep\"=\"yes\""), "{text}");
+        let restored = wine.read_key(hive, root).unwrap().unwrap();
+        assert_eq!(restored[0].values[0].data, RegistryData::Sz("old".into()));
+    }
+
+    #[test]
+    fn old_undo_records_without_registry_still_parse() {
+        let legacy = r#"{"createdAt":"2026-01-01T00:00:00Z","gameName":"Game","backupId":"b1","entries":[]}"#;
+        let record: undo::UndoRecord = serde_json::from_str(legacy).unwrap();
+        assert!(record.registry.is_empty());
+        assert!(record.entries.is_empty());
     }
 }

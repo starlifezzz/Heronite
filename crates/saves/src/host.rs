@@ -1,11 +1,13 @@
 //! Host services the save engine reads from and records into.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Result;
 
 use crate::config::SavesSettings;
 use crate::engine::backup::SavesGame;
+use crate::engine::registry::RegistryBackend;
 
 /// Local metadata kept by the host for a game.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,4 +92,11 @@ pub trait SavesHost {
     fn record_learned_saves(&self, runner: &str, app_name: &str, observations: &[LearnedObservation]) -> Result<()>;
     /// Records verified locations imported from an external manifest.
     fn import_learned_saves(&self, runner: &str, app_name: &str, observations: &[LearnedObservation]) -> Result<usize>;
+
+    /// The backend that reads and writes the game's registry keys, when the
+    /// host has one (the Windows registry, or a Wine prefix's files).
+    fn registry_backend(&self, game: &SavesGame) -> Option<Arc<dyn RegistryBackend>> {
+        let _ = game;
+        None
+    }
 }

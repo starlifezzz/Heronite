@@ -42,6 +42,13 @@ fn steam_game_running_in(proc_dir: &Path, app_id: &str) -> bool {
         .any(|e| fs::read(e.path().join("cmdline")).is_ok_and(|raw| raw.split(|b| *b == 0).any(|arg| arg == needle.as_bytes())))
 }
 
+/// Puts back what one restore replaced, including registry keys through the
+/// host's registry backend.
+pub fn undo_with_env(env: &SavesEnv, game: &SavesGame, record: &undo::UndoRecord) -> anyhow::Result<usize> {
+    let backend = SavesHost::registry_backend(env, game);
+    undo::undo_with(record, backend.as_deref())
+}
+
 /// Restores the selected files of `plan`, mapping engine errors to the UI's
 /// messages. The files it replaces are saved first as a `pre-restore`
 /// backup in the game's backup folder.

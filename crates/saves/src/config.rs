@@ -88,12 +88,28 @@ pub struct GameLastBackup {
     pub extra: Extra,
 }
 
+/// A registry key holding saves, in a hive (`HKCU` or `HKLM`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavesRegistryPath {
+    /// `HKCU` or `HKLM` (the long hive names are accepted too).
+    #[serde(default)]
+    pub hive: String,
+    /// Key path below the hive root.
+    #[serde(default)]
+    pub path: String,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
 /// The configured save locations of one game.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavesGamePaths {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<SavesPath>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<SavesRegistryPath>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -417,5 +433,23 @@ mod tests {
         assert_eq!(SavesMode::parse("auto"), SavesMode::Auto);
         assert_eq!(SavesMode::parse("bogus"), SavesMode::Auto);
         assert_eq!(SavesMode::Manual.as_str(), "manual");
+    }
+
+    #[test]
+    fn registry_paths_default_empty_and_keep_unknown_fields() {
+        let empty: SavesGamePaths = serde_json::from_str("{}").unwrap();
+        assert!(empty.paths.is_empty());
+        assert!(empty.registry.is_empty());
+        let value = serde_json::to_value(&empty).unwrap();
+        assert!(value.get("paths").is_none());
+        assert!(value.get("registry").is_none());
+
+        let parsed: SavesGamePaths = serde_json::from_str(r#"{"registry":[{"hive":"HKCU","path":"Software\\Game","keep":1}]}"#).unwrap();
+        assert_eq!(parsed.registry.len(), 1);
+        assert_eq!(parsed.registry[0].hive, "HKCU");
+        assert_eq!(parsed.registry[0].path, r"Software\Game");
+        assert_eq!(parsed.registry[0].extra["keep"], 1);
+        let round: SavesGamePaths = serde_json::from_value(serde_json::to_value(&parsed).unwrap()).unwrap();
+        assert_eq!(round, parsed);
     }
 }

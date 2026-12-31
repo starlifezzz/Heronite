@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::manifest::{self, Manifest, ManifestFile};
+use super::manifest::{self, Manifest, ManifestFile, ManifestRegistry};
+use super::registry::{self, RegistryBackend, RegistryHive, RegistrySnapshot};
 use super::retention;
 use super::roots::{self, GameRoots};
 use super::scan;
-use crate::config::{game_key, SavesMode};
+use crate::config::{game_key, SavesMode, SavesSettings};
 use crate::host::{BackupRecord, SavesHost};
 
 pub const SKIP_SESSION_SECONDS: u64 = 5;
@@ -186,7 +187,11 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     let home = host.home();
     let roots = roots::game_roots(host, game);
     let files = scan::scan_game(host, game, &roots, &cfg);
-    if files.is_empty() {
+    let (registry_snapshots, mut registry_failed) = collect_registry_snapshots(host, game, &cfg);
+    if files.is_empty() && registry_snapshots.is_empty() {
+        if !registry_failed.is_empty() {
+            anyhow::bail!("could not back up the registry keys of {}: {}", game.title, registry_failed.join("; "));
+        }
         log::info!("Saves backup of {} skipped: no save files found", game.title);
         return Ok(SavesBackupResult { skipped_reason: Some("no-saves".into()), ..Default::default() });
     }
@@ -198,7 +203,7 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     // A file with the same path, size and mtime as in the newest earlier
     // backup is taken as unchanged: its sha256 is reused instead of hashing it.
     let previous = newest_own_backup(&game_dir, None);
-    if reason.automatic() && unchanged_from_previous(previous.as_ref(), &files) {
+    if reason.automatic() && unchanged_with_registry(previous.as_ref(), &files, &registry_snapshots) {
         log::info!("Saves backup of {} skipped: no save files changed since the newest backup", game.title);
         return Ok(SavesBackupResult { skipped_reason: Some("unchanged".into()), ..Default::default() });
     }
@@ -207,7 +212,15 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     fs::create_dir_all(&dir)?;
 
     let index = content_index(&game_dir, &dir);
-    let written = write_backup(&dir, game, &roots, &files, mode, previous.as_ref(), WriteOptions { compress: cfg.compress_backups, index });
+    let written = write_backup(
+        &dir,
+        game,
+        &roots,
+        &files,
+        mode,
+        previous.as_ref(),
+        WriteOptions { compress: cfg.compress_backups, index, registry: registry_snapshots },
+    );
     let WrittenBackup { manifest, failed } = match written {
         Ok(w) => w,
         Err(e) => {
@@ -216,11 +229,16 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
             return Err(e);
         }
     };
-    if manifest.files.is_empty() {
+    if manifest.files.is_empty() && manifest.registry.is_empty() {
         let _ = manifest::remove_dir_all_if_exists(&dir);
         let _ = fs::remove_dir(&game_dir);
-        return Ok(SavesBackupResult { skipped_reason: Some("no-saves".into()), ..Default::default() });
+        if registry_failed.is_empty() {
+            return Ok(SavesBackupResult { skipped_reason: Some("no-saves".into()), ..Default::default() });
+        }
+        anyhow::bail!("could not back up the registry keys of {}: {}", game.title, registry_failed.join("; "));
     }
+    let mut failed = failed;
+    failed.append(&mut registry_failed);
 
     let path_string = dir.to_string_lossy().into_owned();
     if let Err(e) = host.record_saves_backup(&BackupRecord {
@@ -233,11 +251,12 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
         log::error!("saved backup of {} at {path_string}, but recording it failed: {e:#}", game.title);
     }
     if failed.is_empty() {
-        log::info!("Saved {} files of {} to {path_string}", manifest.files.len(), game.title);
+        log::info!("Saved {} files and {} registry keys of {} to {path_string}", manifest.files.len(), manifest.registry.len(), game.title);
     } else {
         log::warn!(
-            "Saved {} files of {} to {path_string}, but {} file(s) could not be copied: {}",
+            "Saved {} files and {} registry keys of {} to {path_string}, but {} file(s) could not be copied: {}",
             manifest.files.len(),
+            manifest.registry.len(),
             game.title,
             failed.len(),
             failed.join("; ")
@@ -255,6 +274,90 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
         warnings: failed,
         ..Default::default()
     })
+}
+
+/// Reads the registry keys configured for the game into snapshots. Keys that
+/// do not exist are skipped; unreadable ones become warnings.
+fn collect_registry_snapshots(host: &dyn SavesHost, game: &SavesGame, cfg: &SavesSettings) -> (Vec<RegistrySnapshot>, Vec<String>) {
+    let mut snapshots: Vec<RegistrySnapshot> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let Some(paths) = cfg.game_paths_for(&game.runner, &game.app_name) else { return (snapshots, failed) };
+    if paths.registry.is_empty() {
+        return (snapshots, failed);
+    }
+    let Some(backend) = host.registry_backend(game) else {
+        for entry in &paths.registry {
+            let Some(hive) = RegistryHive::parse(&entry.hive) else {
+                failed.push(format!("{}\\{}: unknown registry hive", entry.hive, entry.path));
+                continue;
+            };
+            let Some(path) = registry::normalize_key_path(&entry.path) else {
+                failed.push(format!("{}\\{}: invalid registry key path", entry.hive, entry.path));
+                continue;
+            };
+            let message = format!("{}: the game's prefix does not exist yet", hive.display_path(&path));
+            if !failed.contains(&message) {
+                failed.push(message);
+            }
+        }
+        return (snapshots, failed);
+    };
+    for entry in &paths.registry {
+        let Some(hive) = RegistryHive::parse(&entry.hive) else {
+            failed.push(format!("{}\\{}: unknown registry hive", entry.hive, entry.path));
+            continue;
+        };
+        let Some(path) = registry::normalize_key_path(&entry.path) else {
+            failed.push(format!("{}\\{}: invalid registry key path", entry.hive, entry.path));
+            continue;
+        };
+        if snapshots.iter().any(|s| s.hive() == Some(hive) && s.normalized_path().is_some_and(|p| p.eq_ignore_ascii_case(&path))) {
+            continue;
+        }
+        match registry::collect_snapshot(backend.as_ref(), hive, &path) {
+            Ok(Some(snapshot)) => snapshots.push(snapshot),
+            Ok(None) => {}
+            Err(e) => failed.push(format!("{}: {e}", hive.display_path(&path))),
+        }
+    }
+    (snapshots, failed)
+}
+
+/// Whether an automatic backup would only duplicate `previous`, comparing
+/// both the scanned files and the registry snapshots.
+fn unchanged_with_registry(previous: Option<&(PathBuf, Manifest)>, files: &[scan::ScannedFile], registry: &[RegistrySnapshot]) -> bool {
+    let Some((prev_dir, manifest)) = previous else { return false };
+    if !registry_matches(prev_dir, manifest, registry) {
+        return false;
+    }
+    if files.is_empty() {
+        return !registry.is_empty();
+    }
+    unchanged_from_previous(previous, files)
+}
+
+fn registry_matches(prev_dir: &Path, manifest: &Manifest, registry: &[RegistrySnapshot]) -> bool {
+    if manifest.registry.len() != registry.len() {
+        return false;
+    }
+    for snapshot in registry {
+        let Ok(sha) = registry::snapshot_sha256(snapshot) else { return false };
+        let Some(hive) = snapshot.hive() else { return false };
+        let Some(path) = snapshot.normalized_path() else { return false };
+        let found = manifest.registry.iter().any(|entry| {
+            let Some(stored) = manifest::registry_stored_rel(&entry.stored) else { return false };
+            let stored_path = prev_dir.join(stored);
+            entry.hive.eq_ignore_ascii_case(hive.as_str())
+                && registry::normalize_key_path(&entry.path).is_some_and(|p| p.eq_ignore_ascii_case(&path))
+                && entry.sha256 == sha
+                && stored_path.is_file()
+                && manifest::sha256_file(&stored_path).ok().is_some_and(|got| got.eq_ignore_ascii_case(&entry.sha256))
+        });
+        if !found {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn newest_own_backup(game_dir: &Path, exclude: Option<&Path>) -> Option<(PathBuf, Manifest)> {
@@ -390,6 +493,8 @@ pub struct WriteOptions {
     pub compress: bool,
     /// Copies stored by earlier backups, for hard-link deduplication.
     pub index: ContentIndex,
+    /// Registry key snapshots to store alongside the files.
+    pub registry: Vec<RegistrySnapshot>,
 }
 
 /// Hard-links `src` to `dst` (a new file), falling back to a byte copy where
@@ -447,6 +552,7 @@ pub fn write_backup(
         mode: mode.to_owned(),
         roots: used_roots(roots),
         files: Vec::new(),
+        registry: Vec::new(),
         writer: manifest::WRITER.to_owned(),
         comment: String::new(),
         locked: false,
@@ -459,7 +565,7 @@ pub fn write_backup(
             }
         }
     }
-    let WriteOptions { compress, mut index } = options;
+    let WriteOptions { compress, mut index, registry: snapshots } = options;
     let mut failed: Vec<String> = Vec::new();
     for f in files {
         let Some(rel) = manifest::stored_rel(&f.root, &f.rel) else {
@@ -525,7 +631,50 @@ pub fn write_backup(
             }
         }
     }
-    if manifest.files.is_empty() {
+    for (index, snapshot) in snapshots.iter().enumerate() {
+        let validated = match registry::validated_snapshot(snapshot) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("saving {}: invalid registry snapshot: {e}", game.title);
+                failed.push(format!("registry: {e}"));
+                continue;
+            }
+        };
+        let bytes = match registry::snapshot_bytes(&validated) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                log::warn!("saving {}: {e}", game.title);
+                failed.push(format!("registry: {e}"));
+                continue;
+            }
+        };
+        let stored = format!("{index}.json");
+        let Some(rel) = manifest::registry_stored_rel(&stored) else {
+            failed.push(format!("registry: unsafe snapshot name '{stored}'"));
+            continue;
+        };
+        let dst = dir.join(&rel);
+        let written = (|| -> std::io::Result<()> {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            manifest::write_bytes_atomic(&dst, &bytes)
+        })();
+        if let Err(e) = written {
+            log::warn!("saving {}: could not write the registry snapshot of {}: {e}", game.title, validated.hive);
+            let _ = fs::remove_file(&dst);
+            failed.push(format!("{} {}: {e}", validated.hive, validated.path));
+            continue;
+        }
+        manifest.registry.push(ManifestRegistry {
+            hive: validated.hive,
+            path: validated.path,
+            stored,
+            size: bytes.len() as u64,
+            sha256: manifest::sha256_bytes(&bytes),
+        });
+    }
+    if manifest.files.is_empty() && manifest.registry.is_empty() {
         if !failed.is_empty() {
             anyhow::bail!("{} of {} save file(s) could not be backed up: {}", failed.len(), files.len(), failed.join("; "));
         }
@@ -565,7 +714,8 @@ pub fn backup_after_play(host: &dyn SavesHost, play: &AfterPlay) -> Option<Saves
 mod tests {
     use super::*;
 
-    use crate::config::{SavesGamePaths, SavesPath, SavesSettings};
+    use crate::config::{SavesGamePaths, SavesPath, SavesRegistryPath, SavesSettings};
+    use crate::engine::registry::{MemoryRegistry, RegistryData, RegistryKey, RegistryValue, WineRegistry};
     use crate::engine::IN_FLIGHT_TEST_LOCK;
     use crate::host::{LearnedObservation, LocalMetaInfo, SideloadInfo, SteamData};
 
@@ -575,6 +725,7 @@ mod tests {
         cfg: SavesSettings,
         fail_record: bool,
         recorded: std::cell::Cell<usize>,
+        registry: Option<std::sync::Arc<dyn RegistryBackend>>,
     }
 
     impl SavesHost for StubHost {
@@ -644,6 +795,10 @@ mod tests {
 
         fn import_learned_saves(&self, _runner: &str, _app_name: &str, _observations: &[LearnedObservation]) -> anyhow::Result<usize> {
             Ok(0)
+        }
+
+        fn registry_backend(&self, _game: &SavesGame) -> Option<std::sync::Arc<dyn RegistryBackend>> {
+            self.registry.clone()
         }
     }
 
@@ -852,7 +1007,7 @@ mod tests {
         fs::write(&src, &body).unwrap();
         let roots = roots(dir.path());
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
-        let compress = WriteOptions { compress: true, index: ContentIndex::default() };
+        let compress = WriteOptions { compress: true, index: ContentIndex::default(), registry: Vec::new() };
         let b = dir.path().join("b");
         fs::create_dir_all(&b).unwrap();
         let m = write_backup(&b, &game, &roots, &[scanned(&src)], "manual", None, compress.clone()).unwrap().manifest;
@@ -891,7 +1046,7 @@ mod tests {
 
         let b1 = game_dir.join("20260101T000000Z");
         fs::create_dir_all(&b1).unwrap();
-        let compress = WriteOptions { compress: true, index: ContentIndex::default() };
+        let compress = WriteOptions { compress: true, index: ContentIndex::default(), registry: Vec::new() };
         let m1 = write_backup(&b1, &game, &roots, &[scanned(&src)], "manual", None, compress.clone()).unwrap().manifest;
         assert_eq!(m1.files[0].compression, manifest::COMPRESSION_GZIP);
 
@@ -904,8 +1059,17 @@ mod tests {
         let b2 = game_dir.join("20260102T000000Z");
         fs::create_dir_all(&b2).unwrap();
         let index = content_index(&game_dir, &b2);
-        let m2 =
-            write_backup(&b2, &game, &roots, &[other_scanned], "manual", None, WriteOptions { compress: true, index }).unwrap().manifest;
+        let m2 = write_backup(
+            &b2,
+            &game,
+            &roots,
+            &[other_scanned],
+            "manual",
+            None,
+            WriteOptions { compress: true, index, registry: Vec::new() },
+        )
+        .unwrap()
+        .manifest;
         assert_eq!(m2.files[0].compression, manifest::COMPRESSION_GZIP);
         assert_eq!(m2.files[0].sha256, m1.files[0].sha256);
         let p1 = b1.join("home/save.sav");
@@ -939,6 +1103,7 @@ mod tests {
             "sideload:g".into(),
             SavesGamePaths {
                 paths: vec![SavesPath { root: "home".into(), path: "save.sav".into(), extra: Default::default() }],
+                registry: Vec::new(),
                 extra: Default::default(),
             },
         );
@@ -962,6 +1127,7 @@ mod tests {
             cfg,
             fail_record: true,
             recorded: std::cell::Cell::new(0),
+            registry: None,
         };
 
         let result = backup_for_game(&host, &game, BackupReason::Manual);
@@ -972,5 +1138,218 @@ mod tests {
         assert!(path.join("home/save.sav").is_file());
         assert!(!old.exists(), "retention still prunes old backups");
         assert_eq!(host.recorded.get(), 1, "the record failure is not turned into an error record");
+    }
+
+    fn registry_cfg(hive: &str, path: &str, mode: &str, backups: &Path) -> SavesSettings {
+        let mut cfg = SavesSettings { mode: mode.into(), backup_path: backups.to_string_lossy().into_owned(), ..Default::default() };
+        cfg.game_paths.insert(
+            "sideload:g".into(),
+            SavesGamePaths {
+                paths: Vec::new(),
+                registry: vec![SavesRegistryPath { hive: hive.into(), path: path.into(), extra: Default::default() }],
+                extra: Default::default(),
+            },
+        );
+        cfg
+    }
+
+    #[test]
+    fn registry_only_backup_snapshots_keys_and_skips_unchanged() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let backups = dir.path().join("backups");
+        let memory = std::sync::Arc::new(MemoryRegistry::new());
+        memory
+            .upsert(
+                RegistryHive::CurrentUser,
+                RegistryKey {
+                    path: r"Software\Game".into(),
+                    values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("hero".into()) }],
+                },
+            )
+            .unwrap();
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let cfg = registry_cfg("HKCU", r"Software\Game", "auto", &backups);
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: Some(memory.clone()),
+        };
+
+        let first = backup_for_game(&host, &game, BackupReason::Auto);
+        assert!(first.ran, "{first:?}");
+        assert_eq!(first.skipped_reason, None);
+        assert_eq!(first.files, Some(0));
+        let first_dir = PathBuf::from(first.backup_path.clone().unwrap());
+        let m1 = manifest::read_manifest(&first_dir).unwrap();
+        assert_eq!(m1.files.len(), 0);
+        assert_eq!(m1.registry.len(), 1);
+        assert_eq!(m1.registry[0].hive, "HKCU");
+        assert_eq!(m1.registry[0].path, r"Software\Game");
+        assert_eq!(m1.registry[0].stored, "0.json");
+        assert!(m1.total_bytes() > 0);
+        let stored = first_dir.join("registry/0.json");
+        let snapshot_bytes = fs::read(&stored).unwrap();
+        assert_eq!(snapshot_bytes.len() as u64, m1.registry[0].size);
+        assert_eq!(manifest::sha256_bytes(&snapshot_bytes), m1.registry[0].sha256);
+        let snapshot: RegistrySnapshot = serde_json::from_slice(&snapshot_bytes).unwrap();
+        assert_eq!(snapshot.hive, "HKCU");
+        assert_eq!(snapshot.path, r"Software\Game");
+        assert_eq!(snapshot.keys.len(), 1);
+        assert_eq!(snapshot.keys[0].values[0].data, RegistryData::Sz("hero".into()));
+
+        let second = backup_for_game(&host, &game, BackupReason::Auto);
+        assert!(!second.ran);
+        assert_eq!(second.skipped_reason.as_deref(), Some("unchanged"));
+
+        // A damaged snapshot copy in the previous backup no longer stands in
+        // for the registry, so the next automatic backup is taken again.
+        fs::write(&stored, b"{}").unwrap();
+        let repaired = backup_for_game(&host, &game, BackupReason::Auto);
+        assert!(repaired.ran, "a damaged registry snapshot triggers a new backup: {repaired:?}");
+        assert_eq!(repaired.skipped_reason, None);
+        assert!(repaired.warnings.is_empty(), "{:?}", repaired.warnings);
+        let repaired_dir = PathBuf::from(repaired.backup_path.unwrap());
+        let mr = manifest::read_manifest(&repaired_dir).unwrap();
+        let repaired_bytes = fs::read(repaired_dir.join("registry/0.json")).unwrap();
+        assert_eq!(manifest::sha256_bytes(&repaired_bytes), mr.registry[0].sha256);
+        assert_eq!(repaired_bytes, snapshot_bytes);
+
+        memory
+            .upsert(
+                RegistryHive::CurrentUser,
+                RegistryKey {
+                    path: r"Software\Game".into(),
+                    values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("villain".into()) }],
+                },
+            )
+            .unwrap();
+        let third = backup_for_game(&host, &game, BackupReason::Auto);
+        assert!(third.ran, "a changed registry value makes a new backup: {third:?}");
+        let third_dir = PathBuf::from(third.backup_path.unwrap());
+        let m3 = manifest::read_manifest(&third_dir).unwrap();
+        assert_ne!(m3.registry[0].sha256, m1.registry[0].sha256);
+        assert_ne!(third_dir, first_dir);
+    }
+
+    #[test]
+    fn wine_registry_backup_reports_unreadable_files_and_fails_registry_only() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("save.sav"), b"hello").unwrap();
+        let prefix = dir.path().join("prefix");
+        fs::create_dir_all(&prefix).unwrap();
+        fs::write(prefix.join("user.reg"), b"not a wine registry file\n").unwrap();
+        let backups = dir.path().join("backups");
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let mut cfg = registry_cfg("HKCU", r"Software\Game", "manual", &backups);
+        cfg.game_paths.get_mut("sideload:g").unwrap().paths.push(SavesPath {
+            root: "home".into(),
+            path: "save.sav".into(),
+            extra: Default::default(),
+        });
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: Some(std::sync::Arc::new(WineRegistry::new(&prefix))),
+        };
+
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "the files are still backed up: {result:?}");
+        assert_eq!(result.files, Some(1));
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].contains("not a Wine registry file"), "{:?}", result.warnings);
+        let backup_dir = PathBuf::from(result.backup_path.unwrap());
+        let m = manifest::read_manifest(&backup_dir).unwrap();
+        assert!(m.registry.is_empty());
+        assert_eq!(m.files.len(), 1);
+
+        // No save files and only a broken registry file: an error, no backup.
+        fs::remove_file(home.join("save.sav")).unwrap();
+        let failed = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(!failed.ran);
+        let error = failed.error.expect("the registry failure is reported");
+        assert!(error.contains("not a Wine registry file"), "{error}");
+    }
+
+    #[test]
+    fn missing_registry_backend_is_reported_as_a_warning() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("save.sav"), b"hello").unwrap();
+        let backups = dir.path().join("backups");
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let mut cfg = registry_cfg("HKCU", r"Software\Game", "manual", &backups);
+        cfg.game_paths.get_mut("sideload:g").unwrap().paths.push(SavesPath {
+            root: "home".into(),
+            path: "save.sav".into(),
+            extra: Default::default(),
+        });
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: None,
+        };
+
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "the save file is still backed up: {result:?}");
+        assert_eq!(result.files, Some(1));
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].contains("prefix does not exist"), "{:?}", result.warnings);
+
+        fs::remove_file(home.join("save.sav")).unwrap();
+        let failed = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(!failed.ran);
+        assert!(failed.error.expect("the missing registry backend is reported").contains("prefix does not exist"));
+    }
+
+    #[test]
+    fn wine_registry_fixture_backup_writes_a_snapshot() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let prefix = dir.path().join("prefix");
+        fs::create_dir_all(&prefix).unwrap();
+        let fixture = "WINE REGISTRY Version 2\\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\\n\\n[Software\\\\Game] 1700000000\\n#time=1d2e3f\\n\"Save\"=\"hero\"\\n";
+        fs::write(prefix.join("user.reg"), fixture).unwrap();
+        let backups = dir.path().join("backups");
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let cfg = registry_cfg("HKCU", r"Software\Game", "manual", &backups);
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: Some(std::sync::Arc::new(WineRegistry::new(&prefix))),
+        };
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "{result:?}");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        let backup_dir = PathBuf::from(result.backup_path.unwrap());
+        let m = manifest::read_manifest(&backup_dir).unwrap();
+        assert_eq!(m.registry.len(), 1);
+        assert_eq!(m.registry[0].hive, "HKCU");
+        assert_eq!(m.registry[0].path, r"Software\Game");
+        let snapshot: RegistrySnapshot = serde_json::from_slice(&fs::read(backup_dir.join("registry/0.json")).unwrap()).unwrap();
+        assert_eq!(snapshot.keys.len(), 1);
+        assert_eq!(snapshot.keys[0].values[0].name, "Save");
+        assert_eq!(snapshot.keys[0].values[0].data, RegistryData::Sz("hero".into()));
     }
 }

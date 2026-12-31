@@ -267,10 +267,13 @@ pub fn set_saves_game_paths(paths: &DataPaths, runner: &str, app_name: &str, lis
             Some(SavesPath { root, path: p.path.trim().to_owned(), extra: Default::default() })
         })
         .collect();
-    if kept.is_empty() {
+    let registry = next.game_paths.get(&key).map(|entry| entry.registry.clone()).unwrap_or_default();
+    if kept.is_empty() && registry.is_empty() {
         next.game_paths.shift_remove(&key);
+    } else if let Some(entry) = next.game_paths.get_mut(&key) {
+        entry.paths = kept;
     } else {
-        next.game_paths.insert(key, SavesGamePaths { paths: kept, extra: Default::default() });
+        next.game_paths.insert(key, SavesGamePaths { paths: kept, registry, extra: Default::default() });
     }
     json_store::update::<CollectionSettingsFile, _>(&paths.collection_settings(), |f| {
         f.saves = Some(next);

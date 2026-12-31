@@ -12,7 +12,7 @@ use gpui_kit::*;
 use heronite_data::collection::Game;
 use heronite_data::models::{LearnedSavePath, SavesMode, SavesPath};
 use heronite_data::{settings, DataPaths};
-use heronite_emulation::saves::restore::undo;
+use heronite_emulation::saves::restore::{undo, undo_with_env};
 use heronite_emulation::saves::{
     apply_restore, backup_for_game, delete_backup, list_backups, ludusavi, plan_restore, set_locked, set_name, steam_game_running,
     target_for_game, BackupEntry, BackupReason, RestoreOutcome, RestoreTarget, SavesBackupResult, SavesEnv, SavesGame,
@@ -471,6 +471,17 @@ impl SaveBackupsView {
         cx.notify();
     }
 
+    /// Picks or leaves out every registry key of the backup.
+    pub(crate) fn toggle_registry_all(&mut self, cx: &mut Context<Self>) {
+        if let Stage::Plan(preview) = &mut self.stage {
+            let on = !preview.plan.registry.iter().all(|r| r.selected);
+            for r in preview.plan.registry.iter_mut() {
+                r.selected = on;
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn back_to_list(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.stage, Stage::Planning | Stage::Restoring) {
             self.stage = Stage::List;
@@ -549,15 +560,16 @@ impl SaveBackupsView {
             return;
         }
         let steam = self.steam_app_id.clone();
+        let game = self.game.clone();
         self.working = true;
         cx.notify();
         self.background(
             cx,
-            move |_| {
+            move |env| {
                 if steam.as_deref().is_some_and(steam_game_running) {
                     return Err(tr!("Close the game before restoring a save.").to_string());
                 }
-                undo::undo(&record).map_err(|e| format!("{e:#}"))
+                undo_with_env(env, &game, &record).map_err(|e| format!("{e:#}"))
             },
             |v, result, _| {
                 v.working = false;

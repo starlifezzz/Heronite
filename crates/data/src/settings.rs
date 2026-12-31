@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::json_store;
 use crate::models::{
     BackgroundSettings, BackupSettings, CollectionSettingsFile, GameLastBackup, LearnedSavePath, LudusaviSettings, MetadataSettings,
-    SavesGamePaths, SavesMode, SavesPath, SavesSettings, ScreenshotsSettings, SourcePrefs, StoreConfigFile,
+    SavesGamePaths, SavesMode, SavesPath, SavesRegistryPath, SavesSettings, ScreenshotsSettings, SourcePrefs, StoreConfigFile,
 };
 use crate::num::{js_round, JsNum};
 use crate::paths::DataPaths;
@@ -405,8 +405,18 @@ pub fn normalize_saves(raw: Option<&SavesSettings>, legacy: Option<&LudusaviSett
                 Some(SavesPath { root, path, extra: p.extra.clone() })
             })
             .collect();
-        if !paths.is_empty() {
-            game_paths.insert(key.clone(), SavesGamePaths { paths, extra: value.extra.clone() });
+        let mut registry: Vec<SavesRegistryPath> = Vec::new();
+        for entry in &value.registry {
+            let Some(hive) = heronite_saves::engine::registry::RegistryHive::parse(&entry.hive) else { continue };
+            let Some(path) = heronite_saves::engine::registry::normalize_key_path(&entry.path) else { continue };
+            let hive = hive.as_str().to_owned();
+            if registry.iter().any(|q| q.hive == hive && q.path.eq_ignore_ascii_case(&path)) {
+                continue;
+            }
+            registry.push(SavesRegistryPath { hive, path, extra: entry.extra.clone() });
+        }
+        if !paths.is_empty() || !registry.is_empty() {
+            game_paths.insert(key.clone(), SavesGamePaths { paths, registry, extra: value.extra.clone() });
         }
     }
     let mut learned: IndexMap<String, Vec<LearnedSavePath>> = IndexMap::new();
@@ -930,5 +940,25 @@ mod tests {
         assert_eq!(s.cover_aspect, CoverAspect::Dvd);
         assert_eq!(s.metadata.field_priority["cover"], ["steam", "bogus"]);
         assert_eq!(s.metadata.field_priority["hero"], ["igdb", "steam", "gamedb", "lutris", "playnite", "launchbox"]);
+    }
+
+    #[test]
+    fn saves_registry_paths_are_normalized_and_deduplicated() {
+        let mut raw = SavesSettings::default();
+        let g = SavesGamePaths {
+            registry: vec![
+                SavesRegistryPath { hive: "hkey_current_user".into(), path: r" Software\Game ".into(), extra: Default::default() },
+                SavesRegistryPath { hive: "HKCU".into(), path: r"software\game".into(), extra: Default::default() },
+                SavesRegistryPath { hive: "HKLM".into(), path: r"Software\Game\..\Bad".into(), extra: Default::default() },
+                SavesRegistryPath { hive: "HKU".into(), path: r"Software\Game".into(), extra: Default::default() },
+            ],
+            ..Default::default()
+        };
+        raw.game_paths.insert("sideload:g".into(), g);
+        let s = normalize_saves(Some(&raw), None);
+        let gp = s.game_paths_for("sideload", "g").expect("registry-only game paths are kept");
+        assert_eq!(gp.registry.len(), 1);
+        assert_eq!(gp.registry[0].hive, "HKCU");
+        assert_eq!(gp.registry[0].path, r"Software\Game");
     }
 }

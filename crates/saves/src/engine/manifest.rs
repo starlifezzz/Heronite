@@ -40,6 +40,26 @@ pub struct ManifestFile {
     pub compression: String,
 }
 
+/// One registry key subtree stored in a backup, under `registry/<stored>`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestRegistry {
+    /// `HKCU` or `HKLM`.
+    #[serde(default)]
+    pub hive: String,
+    /// Key path below the hive root.
+    #[serde(default)]
+    pub path: String,
+    /// File name under the backup's `registry/` folder.
+    #[serde(default)]
+    pub stored: String,
+    #[serde(default)]
+    pub size: u64,
+    /// SHA-256 of the stored snapshot file.
+    #[serde(default)]
+    pub sha256: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
@@ -59,6 +79,9 @@ pub struct Manifest {
     pub roots: IndexMap<String, String>,
     #[serde(default)]
     pub files: Vec<ManifestFile>,
+    /// Registry key subtrees saved with the files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<ManifestRegistry>,
     /// [`WRITER`] for backups of this engine; empty for the old script's.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub writer: String,
@@ -79,9 +102,9 @@ impl Manifest {
         self.format == FORMAT
     }
 
-    /// All files' sizes added.
+    /// All files' and registry snapshots' sizes added.
     pub fn total_bytes(&self) -> u64 {
-        self.files.iter().map(|f| f.size).sum()
+        self.files.iter().map(|f| f.size).sum::<u64>() + self.registry.iter().map(|r| r.size).sum::<u64>()
     }
 
     pub fn has_file(&self, root: &str, rel: &str) -> bool {
@@ -219,6 +242,18 @@ pub fn stored_rel(root: &str, rel: &str) -> Option<PathBuf> {
     let dir = safe_root(root)?;
     let inner = storage_rel(root, rel)?;
     Some(PathBuf::from(dir).join(inner))
+}
+
+/// The path of a registry snapshot inside its backup folder:
+/// `<backup>/registry/<stored>`, only for a plain file name.
+pub fn registry_stored_rel(stored: &str) -> Option<PathBuf> {
+    if stored.is_empty() || stored == "." || stored == ".." {
+        return None;
+    }
+    if stored.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return None;
+    }
+    Some(PathBuf::from("registry").join(stored))
 }
 
 /// Nanoseconds since the Unix epoch of `meta`'s modification time (`0` when
@@ -506,6 +541,13 @@ mod tests {
                 sha256: "abcd".into(),
                 compression: String::new(),
             }],
+            registry: vec![ManifestRegistry {
+                hive: "HKCU".into(),
+                path: r"Software\Game".into(),
+                stored: "0.json".into(),
+                size: 12,
+                sha256: "ef01".into(),
+            }],
             writer: WRITER.into(),
             comment: "before boss".into(),
             locked: true,
@@ -514,7 +556,7 @@ mod tests {
         let read = read_manifest(dir.path()).unwrap();
         assert_eq!(read, m);
         assert!(read.is_own() && read.is_valid());
-        assert_eq!(read.total_bytes(), 4);
+        assert_eq!(read.total_bytes(), 16);
         assert!(read.has_file("home", "save.sav"));
         assert!(!read.has_file("home", "other.sav"));
         assert!(!read.has_file("prefix", "save.sav"));
@@ -534,6 +576,39 @@ mod tests {
         assert!(read_manifest(dir.path()).is_none());
         assert!(!Manifest { format: 2, ..Default::default() }.is_valid());
         assert!(read_manifest(&dir.path().join("missing")).is_none());
+    }
+
+    #[test]
+    fn manifest_registry_entries_are_optional_and_keep_safe_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Manifest { format: FORMAT, title: "Old".into(), ..Default::default() };
+        write_manifest(dir.path(), &old).unwrap();
+        let text = fs::read_to_string(dir.path().join(MANIFEST_NAME)).unwrap();
+        assert!(!text.contains("registry"), "an empty registry list is not written: {text}");
+        let read = read_manifest(dir.path()).unwrap();
+        assert!(read.registry.is_empty());
+
+        fs::write(dir.path().join(MANIFEST_NAME), r#"{"format":1,"title":"Old"}"#).unwrap();
+        assert!(read_manifest(dir.path()).unwrap().registry.is_empty());
+
+        let stored = ManifestRegistry {
+            hive: "HKLM".into(),
+            path: r"Software\Game".into(),
+            stored: "0.json".into(),
+            size: 7,
+            sha256: "abcd".into(),
+        };
+        let m = Manifest { format: FORMAT, registry: vec![stored], ..Default::default() };
+        write_manifest(dir.path(), &m).unwrap();
+        let text = fs::read_to_string(dir.path().join(MANIFEST_NAME)).unwrap();
+        assert!(text.contains(r#""registry""#), "{text}");
+        assert!(text.contains(r#""stored": "0.json""#), "{text}");
+        assert_eq!(read_manifest(dir.path()).unwrap(), m);
+
+        assert_eq!(registry_stored_rel("0.json"), Some(PathBuf::from("registry/0.json")));
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b", "c:x", "a\nb", "a*b", "a?b"] {
+            assert_eq!(registry_stored_rel(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

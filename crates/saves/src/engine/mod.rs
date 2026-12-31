@@ -12,6 +12,7 @@ pub mod manage;
 pub mod manifest;
 pub mod periodic;
 pub mod precise;
+pub mod registry;
 pub mod restore;
 pub mod retention;
 pub mod roots;

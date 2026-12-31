@@ -597,12 +597,12 @@ impl SaveBackupsView {
         let (Stage::Plan(preview), Some(l)) = (&self.stage, self.loaded()) else { return div().into_any_element() };
         let plan = &preview.plan;
         let when = format_time(&plan.backup.when);
-        let selected = plan.selected().count();
+        let selected = plan.selected().count() + plan.selected_registry().count();
 
         let mut col = div().flex().flex_col().gap(px(10.));
         match &preview.group {
             Some(g) => col = col.child(self.group_card(g, cx)),
-            None => {
+            None if plan.registry.is_empty() => {
                 let text = if cfg!(windows) {
                     tr!("Nothing in this backup has a place on this PC.")
                 } else {
@@ -610,6 +610,34 @@ impl SaveBackupsView {
                 };
                 col = col.child(card_box().py(px(12.)).child(meta_text(text)));
             }
+            None => {}
+        }
+        if !plan.registry.is_empty() {
+            let all = plan.registry.iter().all(|r| r.selected);
+            let check = mini_checkbox(SharedString::from("sb-registry-check"), all, false);
+            let mut card = card_box().py(px(12.)).child(
+                div()
+                    .id("sb-registry")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|v, _, _, cx| v.toggle_registry_all(cx)))
+                    .child(check)
+                    .child(div().text_size(px(14.)).text_color(theme::text_primary()).child(tr!("Registry"))),
+            );
+            for r in &plan.registry {
+                card = card.child(
+                    div()
+                        .pl(px(40.))
+                        .py(px(2.))
+                        .text_size(px(12.))
+                        .text_color(if r.selected { theme::text_muted() } else { theme::text_dim() })
+                        .truncate()
+                        .child(r.display.clone()),
+                );
+            }
+            col = col.child(card);
         }
         if !plan.unresolved.is_empty() {
             let mut card = card_box().py(px(10.)).child(meta_text(tr!("These files cannot be restored here:")));
@@ -647,7 +675,8 @@ impl SaveBackupsView {
         let Stage::Done(outcome) = &self.stage else { return div().into_any_element() };
         let target = self.loaded().map(|l| l.target.clone()).unwrap_or_default();
         let mut lines: Vec<String> = Vec::new();
-        lines.push(trn!(outcome.written, "Restored {n} file.", "Restored {n} files."));
+        let restored = outcome.written + outcome.registry_written;
+        lines.push(trn!(restored, "Restored {n} file.", "Restored {n} files."));
         if outcome.unchanged > 0 {
             lines.push(trn!(outcome.unchanged, "{n} was already the same.", "{n} were already the same."));
         }

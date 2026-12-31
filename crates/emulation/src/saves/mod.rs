@@ -5,6 +5,8 @@
 pub mod backup;
 pub mod ludusavi;
 pub mod manage;
+#[cfg(windows)]
+pub mod registry;
 pub mod restore;
 pub mod roots;
 
@@ -12,6 +14,7 @@ pub use heronite_saves::engine::{features, legacy, list, manifest, periodic, pre
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::Result;
 use heronite_data::models::{LocalMetaFile, SideloadLibraryFile};
@@ -20,6 +23,7 @@ use heronite_launch::probe::Probe;
 use heronite_launch::settings::{load_game_settings, GlobalSettings};
 use heronite_launch::steam::SteamLocator;
 use heronite_saves::config::SavesSettings;
+use heronite_saves::engine::registry::RegistryBackend;
 use heronite_saves::host::{BackupRecord, LearnedObservation, LocalMetaInfo, SavesHost, SideloadInfo, SteamData};
 
 /// What the engine reads from the machine: Heronite's data folder and the
@@ -187,6 +191,19 @@ impl SavesHost for SavesEnv<'_> {
 
     fn import_learned_saves(&self, runner: &str, app_name: &str, observations: &[LearnedObservation]) -> Result<usize> {
         crate::settings_ext::import_learned_saves(self.paths, runner, app_name, observations)
+    }
+
+    fn registry_backend(&self, game: &heronite_saves::engine::backup::SavesGame) -> Option<Arc<dyn RegistryBackend>> {
+        #[cfg(windows)]
+        {
+            let _ = game;
+            Some(Arc::new(crate::saves::registry::WindowsRegistry::new()))
+        }
+        #[cfg(not(windows))]
+        {
+            let prefix = heronite_saves::engine::roots::game_roots(self, game).prefix?;
+            Some(Arc::new(heronite_saves::engine::registry::WineRegistry::new(prefix)))
+        }
     }
 }
 
