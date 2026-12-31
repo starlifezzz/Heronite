@@ -123,6 +123,7 @@ pub(super) fn sync(paths: &DataPaths, lib: &Library) -> Vec<(Store, String)> {
         }
         if store == Store::Epic {
             copy_metadata(paths, &lib.root, &matched);
+            copy_manifests(paths, &lib.root, &installs.entries);
         }
         match sync_store(paths, &lib.root, store, &matched) {
             Ok(apps) => shown.extend(apps.into_iter().map(|app| (store, app))),
@@ -141,6 +142,37 @@ fn copy_metadata(paths: &DataPaths, heroic: &Path, matched: &[(String, Value)]) 
     for (app, _) in matched {
         if let Err(e) = copy_new(&metadata_file(&theirs, app), &metadata_file(&paths.legendary_config_dir(), app)) {
             log::warn!("Copying Heroic's Epic metadata of {app}: {e:#}");
+        }
+    }
+}
+
+fn manifest_file(legendary: &Path, name: &str) -> PathBuf {
+    legendary.join("manifests").join(format!("{name}.manifest"))
+}
+
+/// legendary's `clean_filename`: the characters it drops from file names.
+fn clean_filename(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect()
+}
+
+/// Copies the installed versions' Epic manifests along with their records:
+/// legendary needs them to verify, update or uninstall the files of the game.
+fn copy_manifests(paths: &DataPaths, heroic: &Path, records: &[(String, Value)]) {
+    let theirs = heroic.join("legendaryConfig/legendary");
+    let here = paths.legendary_config_dir();
+    for (app, record) in records {
+        let version = record.get("version").and_then(Value::as_str).unwrap_or_default();
+        if version.is_empty() {
+            continue;
+        }
+        let platform = match record.get("platform").and_then(Value::as_str).unwrap_or_default() {
+            "" => "Windows",
+            platform => platform,
+        };
+        for name in [clean_filename(&format!("{app}_{platform}_{version}")), clean_filename(&format!("{app}_{version}"))] {
+            if let Err(e) = copy_new(&manifest_file(&theirs, &name), &manifest_file(&here, &name)) {
+                log::warn!("Copying Heroic's Epic manifest of {app}: {e:#}");
+            }
         }
     }
 }
@@ -482,5 +514,33 @@ mod tests {
         let before = std::fs::metadata(s.paths.legendary_library()).unwrap().modified().unwrap();
         assert_eq!(s.sync(), Report::default());
         assert_eq!(std::fs::metadata(s.paths.legendary_library()).unwrap().modified().unwrap(), before);
+    }
+
+    #[test]
+    fn manifest_names_drop_the_characters_legendary_drops() {
+        assert_eq!(clean_filename(r#"a<b>c:d"e/f\g|h?i*j"#), "abcdefghij");
+    }
+
+    #[test]
+    fn epic_manifests_come_with_the_install_records() {
+        let s = Setup::new();
+        let control = s.folder("Control");
+        s.heroic_file(
+            "legendaryConfig/legendary/installed.json",
+            json!({"ctl": {"app_name": "ctl", "title": "Control", "install_path": control, "executable": "Control.exe",
+                "platform": "Windows", "version": "1.0", "install_size": 2147483648u64, "is_dlc": false, "can_run_offline": true}}),
+        );
+        s.heroic_file("legendaryConfig/legendary/metadata/ctl.json", epic_metadata("Control", "https://img/ctl-tall.jpg"));
+        let theirs = s.heroic.join("legendaryConfig/legendary/manifests");
+        w(&theirs.join("ctl_Windows_1.0.manifest"), "manifest");
+        w(&theirs.join("ctl_1.0.manifest"), "legacy manifest");
+        assert_eq!(s.sync(), Report { added: 1, updated: 0 });
+        let here = s.paths.legendary_config_dir().join("manifests");
+        assert_eq!(std::fs::read_to_string(here.join("ctl_Windows_1.0.manifest")).unwrap(), "manifest");
+        assert_eq!(std::fs::read_to_string(here.join("ctl_1.0.manifest")).unwrap(), "legacy manifest");
+        // What this app already has is not replaced.
+        std::fs::write(here.join("ctl_Windows_1.0.manifest"), "changed").unwrap();
+        assert_eq!(s.sync(), Report::default());
+        assert_eq!(std::fs::read_to_string(here.join("ctl_Windows_1.0.manifest")).unwrap(), "changed");
     }
 }

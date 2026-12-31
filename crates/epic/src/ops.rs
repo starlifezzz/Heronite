@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use heronite_data::game_config;
@@ -245,25 +245,63 @@ pub fn uninstall(data_paths: &DataPaths, legendary: &Legendary, app_name: &str) 
             Err(err) => OpResult::err(format!("{err:#}")),
         };
     }
+    let installed = installed_folder(data_paths, app_name);
     // A folder already gone has nothing to delete: legendary only drops the record.
-    if install_folder_missing(data_paths, app_name) {
+    if installed.as_ref().is_some_and(|(path, _)| !path.exists()) {
         return force_uninstall(data_paths, legendary, app_name);
     }
+    // A DLC shares the game's folder: what stays there is the game's own.
+    let folder = installed.as_ref().filter(|install| !install.1).map(|(path, _)| path.as_path());
     match legendary.run(&["uninstall", app_name, "-y"], &[]) {
         Err(err) => OpResult::err(format!("{err:#}")),
         Ok(out) if out.success() => {
+            // legendary deletes the files listed in the installed version's
+            // manifest and still succeeds when that manifest is missing (it
+            // records the error and drops the install record anyway). Remove
+            // what it left behind so the folder does not keep the game listed.
+            let leftover = leftover_folder(folder);
+            let result = match leftover {
+                None => OpResult::ok(tr!("Uninstalled")),
+                Some(folder) => match std::fs::remove_dir_all(&folder) {
+                    Ok(()) => {
+                        log::info!("Removed the folder legendary left behind: {}", folder.display());
+                        OpResult::ok(tr!("Uninstalled"))
+                    }
+                    Err(e) => OpResult::warn(format!(
+                        "{}. {}",
+                        tr!("Uninstalled"),
+                        tr!("Could not delete {path}: {e}", path = folder.display(), e)
+                    )),
+                },
+            };
             after_removal(data_paths, app_name);
-            OpResult::ok(tr!("Uninstalled"))
+            result
         }
         Ok(out) => OpResult::err(out.error_lines()),
     }
 }
 
-/// legendary records the game at a folder that no longer exists.
-fn install_folder_missing(data_paths: &DataPaths, app_name: &str) -> bool {
-    let installed = heronite_data::json_store::read_value(&data_paths.legendary_config_dir().join("installed.json")).unwrap_or(Value::Null);
-    let path = installed.get(app_name).and_then(|e| e.get("install_path")).and_then(Value::as_str).unwrap_or_default();
-    !path.is_empty() && !Path::new(path).exists()
+/// The `install_path` legendary recorded for the game and whether it is a
+/// DLC, when there is one.
+fn installed_folder(data_paths: &DataPaths, app_name: &str) -> Option<(PathBuf, bool)> {
+    let installed = heronite_data::json_store::read_value(&data_paths.legendary_config_dir().join("installed.json")).ok()?;
+    let entry = installed.get(app_name)?;
+    let path = entry.get("install_path")?.as_str()?;
+    if path.is_empty() {
+        return None;
+    }
+    Some((PathBuf::from(path), entry.get("is_dlc").and_then(Value::as_bool).unwrap_or(false)))
+}
+
+/// A folder legendary left behind, when deleting it is safe: an absolute
+/// folder with a name of its own, not the user's home or one of its parents.
+fn leftover_folder(folder: Option<&Path>) -> Option<PathBuf> {
+    let folder = folder.filter(|p| p.is_absolute() && p.file_name().is_some() && p.is_dir())?;
+    let home = home();
+    if !home.is_empty() && Path::new(&home).starts_with(folder) {
+        return None;
+    }
+    Some(folder.to_path_buf())
 }
 
 pub fn remove_installed_record(data_paths: &DataPaths, app_name: &str) -> Result<()> {
@@ -617,5 +655,60 @@ mod tests {
         game_config::set_game_setting(&data_paths, "C", &home(), "winePrefix", json!(default_install.to_str().unwrap())).unwrap();
         assert!(matches!(remove_prefix(&data_paths, "C"), PrefixOutcome::Skipped(_)));
         assert!(default_install.exists());
+    }
+
+    #[test]
+    fn uninstall_removes_the_folder_when_legendary_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lg, data_paths, tool) = job(dir.path(), fake_tool(dir.path()));
+        let folder = dir.path().join("games").join("Control");
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(folder.join("data").join("game.bin"), "x").unwrap();
+        std::fs::write(
+            data_paths.legendary_config_dir().join("installed.json"),
+            json!({"Calluna": {"app_name": "Calluna", "install_path": folder.to_str().unwrap(), "platform": "Windows", "version": "1.0"}})
+                .to_string(),
+        )
+        .unwrap();
+        // The fake legendary exits 0 without deleting anything, as legendary
+        // does when the installed version's manifest is missing.
+        let r = uninstall(&data_paths, &lg.legendary, "Calluna");
+        assert!(r.ok, "{}", r.message);
+        assert!(!r.warning, "{}", r.message);
+        assert_eq!(tool.calls(), ["uninstall Calluna -y"]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn uninstalling_a_dlc_leaves_the_game_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lg, data_paths, _tool) = job(dir.path(), fake_tool(dir.path()));
+        let folder = dir.path().join("games").join("Control");
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(folder.join("data").join("game.bin"), "x").unwrap();
+        std::fs::write(
+            data_paths.legendary_config_dir().join("installed.json"),
+            json!({"Dlc": {"app_name": "Dlc", "install_path": folder.to_str().unwrap(), "platform": "Windows",
+                "version": "1.0", "is_dlc": true}})
+            .to_string(),
+        )
+        .unwrap();
+        let r = uninstall(&data_paths, &lg.legendary, "Dlc");
+        assert!(r.ok && !r.warning, "{}", r.message);
+        assert!(folder.join("data").join("game.bin").is_file());
+    }
+
+    #[test]
+    fn leftover_folders_are_only_removed_when_safe() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Control");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(leftover_folder(Some(folder.as_path())), Some(folder));
+        assert_eq!(leftover_folder(Some(Path::new("games/Control"))), None);
+        assert_eq!(leftover_folder(Some(Path::new("/"))), None);
+        let home = PathBuf::from(home());
+        if home.is_absolute() {
+            assert_eq!(leftover_folder(Some(home.as_path())), None);
+        }
     }
 }
