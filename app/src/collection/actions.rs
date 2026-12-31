@@ -625,7 +625,7 @@ impl CollectionView {
             }
             if persist {
                 self.ui.focused_game = Some(key.to_string());
-                self.ui_focus_dirty = true;
+                self.ui_dirty = true;
             }
             return;
         }
