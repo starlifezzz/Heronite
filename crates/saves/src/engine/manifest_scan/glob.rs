@@ -95,7 +95,7 @@ fn token_matches(token: &Token, ch: char, case_insensitive: bool) -> bool {
 
 fn char_eq(a: char, b: char, case_insensitive: bool) -> bool {
     if case_insensitive {
-        a.to_ascii_lowercase() == b.to_ascii_lowercase()
+        a.eq_ignore_ascii_case(&b)
     } else {
         a == b
     }

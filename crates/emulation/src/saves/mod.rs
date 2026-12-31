@@ -290,13 +290,14 @@ fn manifest_cache_is_fresh(store: &ManifestStore) -> bool {
 /// the cached copy and is retried after [`MANIFEST_CACHE_RETRY`].
 fn spawn_manifest_refresh(dir: PathBuf) {
     let key = dir.clone();
+    let worker_key = key.clone();
     let spawned = std::thread::Builder::new().name("heronite-save-manifest".into()).spawn(move || {
         let store = ManifestStore::new(dir);
         match store.sync(&HttpManifestFetcher, chrono::Utc::now(), &RefreshPolicy::default()) {
             Ok(synced) => log::info!("save manifest ready ({:?})", synced.source),
             Err(error) => log::warn!("could not refresh the save manifest: {error:#}"),
         }
-        mark_manifest_refresh_done(&key);
+        mark_manifest_refresh_done(&worker_key);
     });
     if spawned.is_err() {
         log::warn!("could not start the save manifest refresh");
