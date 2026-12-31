@@ -22,7 +22,7 @@ use crate::host::SavesHost;
 /// stall a scan or produce unbounded work.
 const MAX_WALK_DEPTH: usize = 12;
 const MAX_ENTRIES_PER_DIR: usize = 4096;
-const MAX_FOUND_FILES: usize = 20_000;
+pub(crate) const MAX_FOUND_FILES: usize = 20_000;
 /// How deep a home XDG container folder (`unity3d/<company>/<game>`,
 /// Flatpak `.var/app/<id>/data/<game>`) is searched for a game-named folder.
 const MAX_HOME_DEPTH: usize = 2;
@@ -40,6 +40,8 @@ pub enum SaveSource {
     UserConfig,
     /// A store/game-settings exact location (Epic, GOG, Steam remotecache).
     StoreExact,
+    /// A save location from the cached Ludusavi manifest.
+    Manifest,
     /// An engine fingerprint (Unity `app.info`, Godot project, ...).
     EngineFeature,
     /// A location learned from session snapshot diffs.
@@ -55,6 +57,7 @@ impl SaveSource {
         match self {
             Self::UserConfig => "user-config",
             Self::StoreExact => "store-exact",
+            Self::Manifest => "manifest",
             Self::EngineFeature => "engine-feature",
             Self::Learned => "learned",
             Self::WineShell => "wine-shell",
@@ -708,6 +711,9 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
 
     let features = super::features::detect(game, roots);
     super::precise::scan_precise(host, game, roots, &mut out);
+    if let Some(manifest) = host.save_manifest() {
+        super::manifest_scan::scan_manifest(&manifest, game, roots, &mut out);
+    }
     super::features::scan_feature_dirs(&features, roots, &mut out);
 
     // Learned locations are adopted once two sessions changed files there or
@@ -829,6 +835,13 @@ pub fn scan_game(host: &dyn SavesHost, game: &SavesGame, roots: &GameRoots, cfg:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_evidence_sits_between_store_and_engine_locations() {
+        assert!(SaveSource::StoreExact < SaveSource::Manifest);
+        assert!(SaveSource::Manifest < SaveSource::EngineFeature);
+        assert_eq!(SaveSource::Manifest.as_str(), "manifest");
+    }
 
     #[test]
     fn roman_numerals_match_their_digits() {

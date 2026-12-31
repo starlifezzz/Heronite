@@ -285,6 +285,11 @@ impl DataPaths {
     pub fn source_cache_dir(&self, id: &str) -> PathBuf {
         self.j("store_cache").join("sources").join(id)
     }
+    /// `store_cache/saves-manifest/`: the cached Ludusavi save manifest and
+    /// its metadata. A cache: backups leave it out.
+    pub fn saves_manifest_dir(&self) -> PathBuf {
+        self.j("store_cache").join("saves-manifest")
+    }
     /// `store_cache/extensions/metadata/`: the last good copy of each list of
     /// metadata extensions (`heronite-metadata-ext`), and the files of an
     /// entry while it is checked before installing. A cache.

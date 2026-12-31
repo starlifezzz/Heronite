@@ -8,6 +8,7 @@ use anyhow::Result;
 use crate::config::SavesSettings;
 use crate::engine::backup::SavesGame;
 use crate::engine::registry::RegistryBackend;
+use crate::model::Manifest;
 
 /// Local metadata kept by the host for a game.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -97,6 +98,12 @@ pub trait SavesHost {
     /// host has one (the Windows registry, or a Wine prefix's files).
     fn registry_backend(&self, game: &SavesGame) -> Option<Arc<dyn RegistryBackend>> {
         let _ = game;
+        None
+    }
+
+    /// The cached Ludusavi save manifest, when the host keeps one for the
+    /// active save engine. The engine never downloads it itself.
+    fn save_manifest(&self) -> Option<Arc<Manifest>> {
         None
     }
 }

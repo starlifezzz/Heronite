@@ -10,6 +10,7 @@ pub mod list;
 pub mod ludusavi;
 pub mod manage;
 pub mod manifest;
+pub mod manifest_scan;
 pub mod periodic;
 pub mod precise;
 pub mod registry;

@@ -1150,10 +1150,26 @@ mod scan {
     use std::fs;
 
     use crate::saves::SavesEnv;
+    use heronite_data::settings::{save_saves_engine, SavesEngine};
+    use heronite_data::DataPaths;
     use heronite_saves::config::SavesSettings;
     use heronite_saves::engine::backup::SavesGame;
     use heronite_saves::engine::roots::GameRoots;
     use heronite_saves::engine::scan::{scan_game, SaveSource};
+    use heronite_saves::host::SavesHost;
+    use heronite_saves::resolver::manifest::{Fetched, ManifestFetcher, ManifestStore, RefreshPolicy};
+
+    struct MiniFetcher;
+
+    impl ManifestFetcher for MiniFetcher {
+        fn fetch(&self, _url: &str, _etag: Option<&str>) -> anyhow::Result<Fetched> {
+            Ok(Fetched::Modified {
+                body: "\"Test Game\":\n  steam:\n    id: 1\n  files:\n    \"<home>/.config/SaveFolder/saves/*.sav\":\n      tags:\n        - save\n"
+                    .into(),
+                etag: None,
+            })
+        }
+    }
 
     #[test]
     fn engine_verified_learned_location_is_scanned_after_one_session() {
@@ -1476,6 +1492,65 @@ mod scan {
         assert_eq!(configured.source, SaveSource::UserConfig);
         assert_eq!(find(".config/My Game/saves/auto_home.sav").source, SaveSource::Heuristic);
         assert_eq!(find("Saves/auto_install.sav").source, SaveSource::Heuristic);
+    }
+
+    #[test]
+    fn cached_manifest_is_used_only_by_the_native_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let save = home.join(".config/SaveFolder/saves/slot.sav");
+        fs::create_dir_all(save.parent().unwrap()).unwrap();
+        fs::write(&save, b"save").unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        let store = ManifestStore::new(paths.saves_manifest_dir());
+        store.sync(&MiniFetcher, chrono::Utc::now(), &RefreshPolicy::default()).unwrap();
+        let probe = heronite_launch::SystemProbe;
+        let env = SavesEnv::new(&paths, &probe);
+        let game = SavesGame { app_name: "mygame".into(), title: "Test Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let roots = GameRoots { home: home.to_string_lossy().into_owned(), ..Default::default() };
+
+        assert!(env.save_manifest().is_none(), "the Ludusavi engine does not use the cached manifest");
+        let files = scan_game(&env, &game, &roots, &SavesSettings::default());
+        assert!(!files.iter().any(|f| f.rel == ".config/SaveFolder/saves/slot.sav"), "{files:?}");
+
+        save_saves_engine(&paths, SavesEngine::Native).unwrap();
+        assert!(env.save_manifest().is_some());
+        let files = scan_game(&env, &game, &roots, &SavesSettings::default());
+        let found = files
+            .iter()
+            .find(|f| f.rel == ".config/SaveFolder/saves/slot.sav")
+            .unwrap_or_else(|| panic!("the manifest location should be scanned: {files:?}"));
+        assert_eq!(found.source, SaveSource::Manifest);
+
+        let configured: SavesSettings = serde_json::from_value(serde_json::json!({
+            "gamePaths": {
+                "sideload:mygame": { "paths": [{ "root": "home", "path": ".config/SaveFolder/saves/slot.sav" }] }
+            }
+        }))
+        .unwrap();
+        let files = scan_game(&env, &game, &roots, &configured);
+        let found = files.iter().find(|f| f.rel == ".config/SaveFolder/saves/slot.sav").unwrap();
+        assert_eq!(found.source, SaveSource::UserConfig, "a configured location keeps its evidence over the manifest");
+    }
+
+    #[test]
+    fn a_missing_manifest_cache_does_not_block_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let save = home.join(".config/Test Game/saves/slot.sav");
+        fs::create_dir_all(save.parent().unwrap()).unwrap();
+        fs::write(&save, b"save").unwrap();
+        let paths = DataPaths::at(dir.path().join("data"));
+        save_saves_engine(&paths, SavesEngine::Native).unwrap();
+        let probe = heronite_launch::SystemProbe;
+        let env = SavesEnv::new(&paths, &probe);
+        let game = SavesGame { app_name: "mygame".into(), title: "Test Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let roots = GameRoots { home: home.to_string_lossy().into_owned(), ..Default::default() };
+
+        assert!(env.save_manifest().is_none());
+        let files = scan_game(&env, &game, &roots, &SavesSettings::default());
+        assert!(!files.is_empty(), "the automatic locations still run without a manifest: {files:?}");
+        assert!(files.iter().all(|f| f.source != SaveSource::Manifest));
     }
 }
 

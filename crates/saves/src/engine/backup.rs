@@ -1,7 +1,7 @@
 //! Backing up one game: scan its saves, copy them into a dated backup
 //! folder with a `manifest.json`, record the last backup.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -276,16 +276,16 @@ fn backup_inner(host: &dyn SavesHost, game: &SavesGame, reason: BackupReason) ->
     })
 }
 
-/// Reads the registry keys configured for the game into snapshots. Keys that
-/// do not exist are skipped; unreadable ones become warnings.
+/// Reads the registry keys configured for the game and named by the Ludusavi
+/// manifest into snapshots. Keys that do not exist are skipped; unreadable
+/// configured keys become warnings. Manifest entries the engine cannot
+/// express as one key (wildcards, unsupported placeholders) are logged and
+/// skipped.
 fn collect_registry_snapshots(host: &dyn SavesHost, game: &SavesGame, cfg: &SavesSettings) -> (Vec<RegistrySnapshot>, Vec<String>) {
     let mut snapshots: Vec<RegistrySnapshot> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
-    let Some(paths) = cfg.game_paths_for(&game.runner, &game.app_name) else { return (snapshots, failed) };
-    if paths.registry.is_empty() {
-        return (snapshots, failed);
-    }
-    let Some(backend) = host.registry_backend(game) else {
+    let mut configured: Vec<(RegistryHive, String)> = Vec::new();
+    if let Some(paths) = cfg.game_paths_for(&game.runner, &game.app_name) {
         for entry in &paths.registry {
             let Some(hive) = RegistryHive::parse(&entry.hive) else {
                 failed.push(format!("{}\\{}: unknown registry hive", entry.hive, entry.path));
@@ -295,6 +295,21 @@ fn collect_registry_snapshots(host: &dyn SavesHost, game: &SavesGame, cfg: &Save
                 failed.push(format!("{}\\{}: invalid registry key path", entry.hive, entry.path));
                 continue;
             };
+            configured.push((hive, path));
+        }
+    }
+    let mut from_manifest: Vec<(RegistryHive, String)> = Vec::new();
+    if let Some(manifest) = host.save_manifest() {
+        let steam_app_id =
+            game.steam_app_id.clone().filter(|id| !id.trim().is_empty()).or_else(|| host.local_meta(&game.app_name).steam_app_id);
+        let (keys, warnings) = super::manifest_scan::registry_keys(&manifest, game, steam_app_id.as_deref());
+        for warning in warnings {
+            log::warn!("saves manifest registry entry of {} skipped: {warning}", game.title);
+        }
+        from_manifest.extend(keys.into_iter().map(|key| (key.hive, key.path)));
+    }
+    let Some(backend) = host.registry_backend(game) else {
+        for (hive, path) in configured {
             let message = format!("{}: the game's prefix does not exist yet", hive.display_path(&path));
             if !failed.contains(&message) {
                 failed.push(message);
@@ -302,16 +317,9 @@ fn collect_registry_snapshots(host: &dyn SavesHost, game: &SavesGame, cfg: &Save
         }
         return (snapshots, failed);
     };
-    for entry in &paths.registry {
-        let Some(hive) = RegistryHive::parse(&entry.hive) else {
-            failed.push(format!("{}\\{}: unknown registry hive", entry.hive, entry.path));
-            continue;
-        };
-        let Some(path) = registry::normalize_key_path(&entry.path) else {
-            failed.push(format!("{}\\{}: invalid registry key path", entry.hive, entry.path));
-            continue;
-        };
-        if snapshots.iter().any(|s| s.hive() == Some(hive) && s.normalized_path().is_some_and(|p| p.eq_ignore_ascii_case(&path))) {
+    let mut seen: BTreeSet<(RegistryHive, String)> = BTreeSet::new();
+    for (hive, path) in configured.into_iter().chain(from_manifest) {
+        if !seen.insert((hive, path.to_ascii_lowercase())) {
             continue;
         }
         match registry::collect_snapshot(backend.as_ref(), hive, &path) {
@@ -726,6 +734,7 @@ mod tests {
         fail_record: bool,
         recorded: std::cell::Cell<usize>,
         registry: Option<std::sync::Arc<dyn RegistryBackend>>,
+        manifest: Option<std::sync::Arc<crate::model::Manifest>>,
     }
 
     impl SavesHost for StubHost {
@@ -799,6 +808,10 @@ mod tests {
 
         fn registry_backend(&self, _game: &SavesGame) -> Option<std::sync::Arc<dyn RegistryBackend>> {
             self.registry.clone()
+        }
+
+        fn save_manifest(&self) -> Option<std::sync::Arc<crate::model::Manifest>> {
+            self.manifest.clone()
         }
     }
 
@@ -1128,6 +1141,7 @@ mod tests {
             fail_record: true,
             recorded: std::cell::Cell::new(0),
             registry: None,
+            manifest: None,
         };
 
         let result = backup_for_game(&host, &game, BackupReason::Manual);
@@ -1179,6 +1193,7 @@ mod tests {
             fail_record: false,
             recorded: std::cell::Cell::new(0),
             registry: Some(memory.clone()),
+            manifest: None,
         };
 
         let first = backup_for_game(&host, &game, BackupReason::Auto);
@@ -1262,6 +1277,7 @@ mod tests {
             fail_record: false,
             recorded: std::cell::Cell::new(0),
             registry: Some(std::sync::Arc::new(WineRegistry::new(&prefix))),
+            manifest: None,
         };
 
         let result = backup_for_game(&host, &game, BackupReason::Manual);
@@ -1304,6 +1320,7 @@ mod tests {
             fail_record: false,
             recorded: std::cell::Cell::new(0),
             registry: None,
+            manifest: None,
         };
 
         let result = backup_for_game(&host, &game, BackupReason::Manual);
@@ -1338,6 +1355,7 @@ mod tests {
             fail_record: false,
             recorded: std::cell::Cell::new(0),
             registry: Some(std::sync::Arc::new(WineRegistry::new(&prefix))),
+            manifest: None,
         };
         let result = backup_for_game(&host, &game, BackupReason::Manual);
         assert!(result.ran, "{result:?}");
@@ -1351,5 +1369,129 @@ mod tests {
         assert_eq!(snapshot.keys.len(), 1);
         assert_eq!(snapshot.keys[0].values[0].name, "Save");
         assert_eq!(snapshot.keys[0].values[0].data, RegistryData::Sz("hero".into()));
+    }
+
+    fn manifest_registry(entries: &[&str]) -> std::sync::Arc<crate::model::Manifest> {
+        let mut registry = BTreeMap::new();
+        for entry in entries {
+            registry.insert((*entry).to_string(), crate::model::RegistryEntry::default());
+        }
+        let game_entry = crate::model::GameEntry { registry, ..Default::default() };
+        std::sync::Arc::new(crate::model::Manifest::new(BTreeMap::from([("Game".to_string(), game_entry)])))
+    }
+
+    #[test]
+    fn manifest_registry_keys_merge_with_configured_keys_and_skip_unsupported_entries() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("save.sav"), b"hello").unwrap();
+        let backups = dir.path().join("backups");
+        let memory = std::sync::Arc::new(MemoryRegistry::new());
+        memory
+            .upsert(
+                RegistryHive::CurrentUser,
+                RegistryKey {
+                    path: r"Software\Game".into(),
+                    values: vec![RegistryValue { name: "Save".into(), data: RegistryData::Sz("hero".into()) }],
+                },
+            )
+            .unwrap();
+        memory
+            .upsert(
+                RegistryHive::LocalMachine,
+                RegistryKey {
+                    path: r"SOFTWARE\ManifestGame\Save".into(),
+                    values: vec![RegistryValue { name: "Saved".into(), data: RegistryData::Sz("1".into()) }],
+                },
+            )
+            .unwrap();
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let mut cfg = registry_cfg("HKCU", r"Software\Game", "manual", &backups);
+        cfg.game_paths.get_mut("sideload:g").unwrap().paths.push(SavesPath {
+            root: "home".into(),
+            path: "save.sav".into(),
+            extra: Default::default(),
+        });
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg: cfg.clone(),
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: Some(memory.clone()),
+            manifest: Some(manifest_registry(&[
+                "HKEY_CURRENT_USER/Software/Game",
+                "HKEY_LOCAL_MACHINE/SOFTWARE/ManifestGame/Save",
+                "HKEY_CURRENT_USER/Software/Wild*/Save",
+            ])),
+        };
+
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "{result:?}");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        let backup_dir = PathBuf::from(result.backup_path.unwrap());
+        let m = manifest::read_manifest(&backup_dir).unwrap();
+        assert_eq!(m.registry.len(), 2, "the duplicate configured and manifest key is stored once: {:?}", m.registry);
+        assert!(m.registry.iter().any(|r| r.hive == "HKCU" && r.path == r"Software\Game"));
+        assert!(m.registry.iter().any(|r| r.hive == "HKLM" && r.path == r"SOFTWARE\ManifestGame\Save"));
+
+        let (snapshots, failed) = collect_registry_snapshots(
+            &StubHost {
+                home: home.to_string_lossy().into_owned(),
+                data: dir.path().join("data"),
+                cfg,
+                fail_record: false,
+                recorded: std::cell::Cell::new(0),
+                registry: None,
+                manifest: Some(manifest_registry(&["HKEY_LOCAL_MACHINE/SOFTWARE/ManifestGame/Save"])),
+            },
+            &game,
+            &registry_cfg("HKCU", r"Software\Game", "manual", &backups),
+        );
+        assert!(snapshots.is_empty());
+        assert_eq!(failed.len(), 1, "only the configured key reports the missing backend: {failed:?}");
+        assert!(failed[0].contains("Software\\Game"), "{failed:?}");
+    }
+
+    #[test]
+    fn manifest_registry_keys_are_backed_up_without_configured_keys() {
+        let _serial = IN_FLIGHT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let backups = dir.path().join("backups");
+        let memory = std::sync::Arc::new(MemoryRegistry::new());
+        memory
+            .upsert(
+                RegistryHive::LocalMachine,
+                RegistryKey {
+                    path: r"SOFTWARE\ManifestGame\Save".into(),
+                    values: vec![RegistryValue { name: "Saved".into(), data: RegistryData::Sz("1".into()) }],
+                },
+            )
+            .unwrap();
+        let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
+        let cfg = SavesSettings { mode: "manual".into(), backup_path: backups.to_string_lossy().into_owned(), ..Default::default() };
+        let host = StubHost {
+            home: home.to_string_lossy().into_owned(),
+            data: dir.path().join("data"),
+            cfg,
+            fail_record: false,
+            recorded: std::cell::Cell::new(0),
+            registry: Some(memory),
+            manifest: Some(manifest_registry(&["HKEY_LOCAL_MACHINE/SOFTWARE/ManifestGame/Save"])),
+        };
+
+        let result = backup_for_game(&host, &game, BackupReason::Manual);
+        assert!(result.ran, "{result:?}");
+        assert_eq!(result.files, Some(0));
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        let backup_dir = PathBuf::from(result.backup_path.unwrap());
+        let m = manifest::read_manifest(&backup_dir).unwrap();
+        assert_eq!(m.registry.len(), 1);
+        assert_eq!(m.registry[0].hive, "HKLM");
+        assert_eq!(m.registry[0].path, r"SOFTWARE\ManifestGame\Save");
     }
 }

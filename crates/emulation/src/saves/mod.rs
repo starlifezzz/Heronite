@@ -12,12 +12,14 @@ pub mod roots;
 
 pub use heronite_saves::engine::{features, legacy, list, manifest, periodic, precise, scan, snapshot, vdf, watch, wine, yaml};
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use heronite_data::models::{LocalMetaFile, SideloadLibraryFile};
+use heronite_data::settings::SavesEngine;
 use heronite_data::{json_store, settings, DataPaths};
 use heronite_launch::probe::Probe;
 use heronite_launch::settings::{load_game_settings, GlobalSettings};
@@ -25,6 +27,8 @@ use heronite_launch::steam::SteamLocator;
 use heronite_saves::config::SavesSettings;
 use heronite_saves::engine::registry::RegistryBackend;
 use heronite_saves::host::{BackupRecord, LearnedObservation, LocalMetaInfo, SavesHost, SideloadInfo, SteamData};
+use heronite_saves::model::Manifest;
+use heronite_saves::resolver::manifest::{HttpManifestFetcher, ManifestStore, RefreshPolicy, DEFAULT_TTL};
 
 /// What the engine reads from the machine: Heronite's data folder and the
 /// host probe.
@@ -204,6 +208,107 @@ impl SavesHost for SavesEnv<'_> {
             let prefix = heronite_saves::engine::roots::game_roots(self, game).prefix?;
             Some(Arc::new(heronite_saves::engine::registry::WineRegistry::new(prefix)))
         }
+    }
+
+    fn save_manifest(&self) -> Option<Arc<Manifest>> {
+        // The manifest belongs to the built-in save engine; the Ludusavi
+        // engine keeps its own installation and manifest handling.
+        if settings::load(self.paths).ok()?.saves_engine != SavesEngine::Native {
+            return None;
+        }
+        let store = ManifestStore::new(self.paths.saves_manifest_dir());
+        let dir = store.dir().to_path_buf();
+        let disk = manifest_disk_signature(&store);
+        let cache = SAVE_MANIFESTS.get_or_init(|| Mutex::new(HashMap::new()));
+        let (manifest, refresh) = {
+            let mut map = cache.lock().ok()?;
+            let entry = map.entry(dir.clone()).or_insert_with(|| ManifestCacheEntry {
+                disk: ManifestDisk::default(),
+                checked: false,
+                manifest: None,
+                refreshing: false,
+                last_attempt: None,
+            });
+            if !entry.checked || entry.disk != disk {
+                entry.checked = true;
+                entry.disk = disk;
+                entry.manifest = store.load_cached().map(Arc::new);
+            }
+            let manifest = entry.manifest.clone();
+            let stale = manifest.is_none() || !manifest_cache_is_fresh(&store);
+            let retry_due = entry.last_attempt.is_none_or(|at| at.elapsed() >= MANIFEST_CACHE_RETRY);
+            let refresh = self.paths.is_default() && stale && !entry.refreshing && retry_due;
+            if refresh {
+                entry.refreshing = true;
+                entry.last_attempt = Some(Instant::now());
+            }
+            (manifest, refresh)
+        };
+        if refresh {
+            spawn_manifest_refresh(dir);
+        }
+        manifest
+    }
+}
+
+/// How long a failed or missing manifest refresh waits before trying again.
+const MANIFEST_CACHE_RETRY: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ManifestDisk {
+    manifest: Option<(u64, Option<SystemTime>)>,
+    meta: Option<(u64, Option<SystemTime>)>,
+}
+
+struct ManifestCacheEntry {
+    /// The cached files' size and modified time when they were last read.
+    disk: ManifestDisk,
+    checked: bool,
+    manifest: Option<Arc<Manifest>>,
+    refreshing: bool,
+    last_attempt: Option<Instant>,
+}
+
+static SAVE_MANIFESTS: OnceLock<Mutex<HashMap<PathBuf, ManifestCacheEntry>>> = OnceLock::new();
+
+fn file_disk_signature(path: &Path) -> Option<(u64, Option<SystemTime>)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn manifest_disk_signature(store: &ManifestStore) -> ManifestDisk {
+    ManifestDisk { manifest: file_disk_signature(&store.manifest_path()), meta: file_disk_signature(&store.meta_path()) }
+}
+
+fn manifest_cache_is_fresh(store: &ManifestStore) -> bool {
+    let Ok(meta) = std::fs::metadata(store.meta_path()) else { return false };
+    let Ok(modified) = meta.modified() else { return false };
+    modified.elapsed().is_ok_and(|age| age < DEFAULT_TTL)
+}
+
+/// Refreshes the cached manifest off the scan thread; a failed refresh keeps
+/// the cached copy and is retried after [`MANIFEST_CACHE_RETRY`].
+fn spawn_manifest_refresh(dir: PathBuf) {
+    let key = dir.clone();
+    let spawned = std::thread::Builder::new().name("heronite-save-manifest".into()).spawn(move || {
+        let store = ManifestStore::new(dir);
+        match store.sync(&HttpManifestFetcher, chrono::Utc::now(), &RefreshPolicy::default()) {
+            Ok(synced) => log::info!("save manifest ready ({:?})", synced.source),
+            Err(error) => log::warn!("could not refresh the save manifest: {error:#}"),
+        }
+        mark_manifest_refresh_done(&key);
+    });
+    if spawned.is_err() {
+        log::warn!("could not start the save manifest refresh");
+        mark_manifest_refresh_done(&key);
+    }
+}
+
+fn mark_manifest_refresh_done(dir: &Path) {
+    let Some(cache) = SAVE_MANIFESTS.get() else { return };
+    let Ok(mut map) = cache.lock() else { return };
+    if let Some(entry) = map.get_mut(dir) {
+        entry.refreshing = false;
     }
 }
 
