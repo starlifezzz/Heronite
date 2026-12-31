@@ -536,14 +536,13 @@ fn parse_value_line(line: &str) -> Option<RegistryValue> {
     let line = line.trim_start();
     let (name, rest) = if let Some(rest) = line.strip_prefix('@') {
         (String::new(), rest)
-    } else if let Some(rest) = line.strip_prefix('"') {
+    } else {
+        let rest = line.strip_prefix('"')?;
         let (name, consumed) = decode_escaped(rest, '"');
         if !rest[consumed..].starts_with('"') {
             return None;
         }
         (name, &rest[consumed + 1..])
-    } else {
-        return None;
     };
     let rest = rest.trim_start().strip_prefix('=')?.trim_start();
     let data = if let Some(after) = rest.strip_prefix('"') {
@@ -579,7 +578,8 @@ fn parse_value_line(line: &str) -> Option<RegistryValue> {
         RegistryData::Dword(u32::from_str_radix(&digits, 16).ok()?)
     } else if let Some(after) = rest.strip_prefix("hex:") {
         RegistryData::Binary(parse_hex_list(after)?)
-    } else if let Some(after) = rest.strip_prefix("hex(") {
+    } else {
+        let after = rest.strip_prefix("hex(")?;
         let close = after.find("):")?;
         let kind = u32::from_str_radix(&after[..close], 16).ok()?;
         let bytes = parse_hex_list(&after[close + 2..])?;
@@ -593,8 +593,6 @@ fn parse_value_line(line: &str) -> Option<RegistryValue> {
             }
             _ => RegistryData::Other { kind, data: bytes },
         }
-    } else {
-        return None;
     };
     Some(RegistryValue { name, data })
 }

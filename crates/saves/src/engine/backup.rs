@@ -11,7 +11,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{self, Manifest, ManifestFile, ManifestRegistry};
-use super::registry::{self, RegistryBackend, RegistryHive, RegistrySnapshot};
+use super::registry::{self, RegistryHive, RegistrySnapshot};
 use super::retention;
 use super::roots::{self, GameRoots};
 use super::scan;
@@ -715,7 +715,7 @@ mod tests {
     use super::*;
 
     use crate::config::{SavesGamePaths, SavesPath, SavesRegistryPath, SavesSettings};
-    use crate::engine::registry::{MemoryRegistry, RegistryData, RegistryKey, RegistryValue, WineRegistry};
+    use crate::engine::registry::{MemoryRegistry, RegistryBackend, RegistryData, RegistryKey, RegistryValue, WineRegistry};
     use crate::engine::IN_FLIGHT_TEST_LOCK;
     use crate::host::{LearnedObservation, LocalMetaInfo, SideloadInfo, SteamData};
 
@@ -1326,7 +1326,7 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let prefix = dir.path().join("prefix");
         fs::create_dir_all(&prefix).unwrap();
-        let fixture = "WINE REGISTRY Version 2\\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\\n\\n[Software\\\\Game] 1700000000\\n#time=1d2e3f\\n\"Save\"=\"hero\"\\n";
+        let fixture = "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n\n[Software\\\\Game] 1700000000\n#time=1d2e3f\n\"Save\"=\"hero\"\n";
         fs::write(prefix.join("user.reg"), fixture).unwrap();
         let backups = dir.path().join("backups");
         let game = SavesGame { app_name: "g".into(), title: "Game".into(), runner: "sideload".into(), steam_app_id: None };
