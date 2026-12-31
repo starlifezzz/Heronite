@@ -1,6 +1,6 @@
 # Install Heronite
 
-[Downloaded files](#downloaded-files) · [Windows](#windows) · [Arch Linux](#arch-linux) · [Fedora](#fedora) · [NixOS and Nix](#nixos-and-nix)
+[Downloaded files](#downloaded-files) · [Windows](#windows) · [Arch Linux](#arch-linux) · [Debian and Ubuntu](#debian-and-ubuntu) · [Fedora](#fedora) · [NixOS and Nix](#nixos-and-nix)
 
 ## Downloaded files
 
@@ -11,14 +11,30 @@ Choose a file from the [latest release](https://github.com/RafaelGoulartB/Heroni
 | Any Linux distribution | `Heronite-x86_64.AppImage` | `chmod +x Heronite-x86_64.AppImage && ./Heronite-x86_64.AppImage` |
 | Debian 12+, Ubuntu 22.04+, Mint, Pop!_OS | `heronite_<version>-1_amd64.deb` | `sudo apt install ./heronite_*_amd64.deb` |
 | Fedora 36+, openSUSE | `heronite-<version>-1.x86_64.rpm` | `sudo dnf install ./heronite-*.x86_64.rpm` |
-| Windows 10 and 11 (**recommended**) | `Heronite-Setup-x86_64.exe` | Run it: it installs for your user, no administrator rights needed |
-| Windows 10 and 11, portable | `Heronite-Portable-x86_64.zip` | Extract it anywhere and run `Heronite\heronite.exe`; the library, settings, and screenshots stay in that folder |
+| Windows 10 and 11 (x64) | `Heronite-Setup-x86_64.exe` | Run the installer for your user without administrator rights |
+| Windows 10 and 11 (x64), portable | `Heronite-Portable-x86_64.zip` | Extract it anywhere and run `Heronite\heronite.exe` |
+| Windows 11 on ARM (ARM64) | `Heronite-Setup-aarch64.exe` | Run the installer for your user without administrator rights |
+| Windows 11 on ARM (ARM64), portable | `Heronite-Portable-aarch64.zip` | Extract it anywhere and run `Heronite\heronite.exe` |
 
 [Install a standalone Arch package](#standalone-arch-package) without adding a repository.
 
 ## Windows
 
-With [Scoop](https://scoop.sh), from the [`scoop-heronite`](https://github.com/RafaelGoulartB/scoop-heronite) bucket:
+Check **Settings → System → About → System type**. Choose `aarch64` for an ARM-based processor such as Snapdragon and `x86_64` for an x64-based processor. Both portable ZIPs keep the library, settings and screenshots in the extracted folder. In-app updates keep the architecture you downloaded.
+
+WinGet and Scoop currently install the x64 build. For native ARM64, download the `aarch64` installer or ZIP from the [latest release](https://github.com/RafaelGoulartB/Heronite/releases/latest).
+
+### WinGet
+
+```powershell
+winget install --id Heronite.Heronite -e --source winget
+```
+
+To update Heronite, run `winget upgrade --id Heronite.Heronite -e --source winget`.
+
+### Scoop
+
+To install the x64 build with [Scoop](https://scoop.sh), use the [`scoop-heronite`](https://github.com/RafaelGoulartB/scoop-heronite) bucket.
 
 ```powershell
 scoop bucket add heronite https://github.com/RafaelGoulartB/scoop-heronite
@@ -75,7 +91,48 @@ sudo pacman -U ./heronite-*-x86_64.pkg.tar.zst
 
 Repeat for each new version or add the repository above to get updates with Pacman.
 
+## Debian and Ubuntu
+
+On Debian 12+, Ubuntu 22.04+ and compatible x86_64 systems, the [APT installer](https://github.com/RafaelGoulartB/apt-heronite/blob/main/install.sh) checks the signing key, adds the Heronite repository and installs the package. You need curl, GnuPG and sudo.
+
+```bash
+curl -fsSL https://rafaelgoulartb.github.io/apt-heronite/install.sh | bash
+```
+
+Future versions arrive with `sudo apt update && sudo apt upgrade`.
+
+<details>
+<summary><b>Manual installation with APT</b></summary>
+
+Download the public key and check its fingerprint before installing it.
+
+```bash
+curl -fsSL https://rafaelgoulartb.github.io/apt-heronite/heronite.asc -o heronite.asc
+gpg --show-keys --fingerprint heronite.asc
+```
+
+Continue only if the fingerprint is `1175 CF23 312B AC59 CECD 7832 70E4 0602 BA24 6640`.
+
+```bash
+sudo install -Dm644 heronite.asc /etc/apt/keyrings/heronite.asc
+echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/heronite.asc] https://rafaelgoulartb.github.io/apt-heronite/ stable main' | sudo tee /etc/apt/sources.list.d/heronite.list
+sudo apt update
+sudo apt install heronite
+```
+
+</details>
+
 ## Fedora
+
+On Fedora x86_64 with DNF, the [RPM installer](https://github.com/RafaelGoulartB/rpm-heronite/blob/main/install.sh) checks the signing key, adds the Heronite repository and installs the package. You need curl, GnuPG and sudo.
+
+```bash
+curl -fsSL https://rafaelgoulartb.github.io/rpm-heronite/install.sh | bash
+```
+
+Future versions arrive with `sudo dnf upgrade`. If you already use the Heronite COPR, keep that repository enabled and skip the RPM installer.
+
+### Fedora COPR
 
 On Fedora, Nobara and Ultramarine, enable the [`rafaelgoulart/heronite`](https://copr.fedorainfracloud.org/coprs/rafaelgoulart/heronite/) COPR and install Heronite:
 

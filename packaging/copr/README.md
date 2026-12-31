@@ -8,7 +8,7 @@ sudo dnf copr enable rafaelgoulart/heronite
 sudo dnf install heronite
 ```
 
-It is not the release's `.rpm` (made by `scripts/packages.sh` with nfpm): COPR
+It is not the release's `.rpm` (built by `scripts/packages.sh` with `rpmbuild`): COPR
 builds it from source on its own builders, for each Fedora release, and dnf
 updates it from there. Its `share/heronite/package-format` says `copr`, so the
 app tells that a new version is out and how to update, but never downloads
@@ -24,7 +24,9 @@ nor installs by itself.
 - **Build:** `cargo build --release --locked`, with the crates downloaded by
   cargo (the project needs "Enable internet access during builds"). Fedora's
   build flags are off: its `RUSTFLAGS` would replace `.cargo/config.toml`'s
-  (clang and lld) and add full debug info to the fat-LTO build. The build requires
+  (clang and lld) and add full debug info. To stay within the five-hour build
+  limit, COPR disables LTO and uses 16 codegen units and `opt-level = "z"`.
+  The build requires
   Rust 1.95.0 or newer, as declared in the [workspace manifest](../../Cargo.toml).
 - **Packages:** `heronite` (containing `heronite-rs` and the sandboxed extension
   host `heronite-ext-host`), and `heronite-epic-login` for the store login
