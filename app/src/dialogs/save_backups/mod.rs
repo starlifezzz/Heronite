@@ -112,7 +112,7 @@ enum Stage {
     Planning,
     Plan(Box<Preview>),
     Restoring,
-    Done(RestoreOutcome),
+    Done(Box<RestoreOutcome>),
 }
 
 pub struct SaveBackupsView {
@@ -520,7 +520,7 @@ impl SaveBackupsView {
                     if let Load::Ready(l) = &mut v.load {
                         l.undo = undo::list(&v.paths.save_restore_undo(), &v.game.app_name);
                     }
-                    v.stage = Stage::Done(outcome);
+                    v.stage = Stage::Done(Box::new(outcome));
                 }
                 Err(e) => {
                     log::error!("Save restore failed: {e}");
