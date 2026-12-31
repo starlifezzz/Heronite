@@ -26,5 +26,19 @@ tempfile.workspace = true
 # Opening a folder handle to set its modified time in tests.
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
+[features]
+# Opt-in tests against a real Wine installation or the full Ludusavi manifest:
+# `cargo test -p heronite-saves --features manual-tests --test <name>`. Off by
+# default so CI does not build and link binaries that would skip anyway.
+manual-tests = []
+
+[[test]]
+name = "real_manifest"
+required-features = ["manual-tests"]
+
+[[test]]
+name = "real_wine"
+required-features = ["manual-tests"]
+
 [lints]
 workspace = true

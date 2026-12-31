@@ -363,4 +363,40 @@ mod tests {
         assert!(parse_manifest("\"Game\": [unclosed").is_err());
         assert!(parse_manifest("{}\n").is_err());
     }
+
+    const REAL_SAMPLE: &str = include_str!("../../../tests/fixtures/ludusavi_manifest_sample.yaml");
+
+    #[test]
+    fn parses_real_manifest_entries() {
+        let manifest = parse_manifest(REAL_SAMPLE).unwrap();
+        assert_eq!(manifest.len(), 6);
+
+        let celeste = manifest.get("Celeste").unwrap();
+        assert_eq!(celeste.steam_ids, vec!["504230".to_string()]);
+        assert_eq!(celeste.files.len(), 9);
+        let config = celeste.files.get("<base>/Saves/settings.celeste").unwrap();
+        assert!(!config.is_save());
+        assert_eq!(config.when, vec![FileConstraint { os: Some("windows".into()), store: None }]);
+        let microsoft = celeste.files.get("<winLocalAppData>/Packages/MattMakesGamesInc.Celeste_79daxvg0dq3v6/SystemAppData/wgs").unwrap();
+        assert!(microsoft.is_save());
+        assert_eq!(microsoft.when, vec![FileConstraint { os: Some("windows".into()), store: Some("microsoft".into()) }]);
+
+        let hollow = manifest.get("Hollow Knight").unwrap();
+        assert_eq!(hollow.steam_ids, vec!["367520".to_string(), "598190".to_string(), "916000".to_string()]);
+        assert_eq!(hollow.gog_ids, vec!["1308320804".to_string(), "1984697392".to_string(), "2031197911".to_string()]);
+        assert!(hollow.registry.contains_key("HKEY_CURRENT_USER/Software/Team Cherry/Hollow Knight"));
+        assert!(hollow.save_registry().next().is_none(), "Hollow Knight's registry key is config only");
+
+        let orbits = manifest.get("12 Orbits").unwrap();
+        let registry = orbits.registry.get("HKEY_CURRENT_USER/Software/Roman Uhlig/12 orbits").unwrap();
+        assert!(registry.is_save());
+        assert_eq!(orbits.steam_ids, vec!["529950".to_string()]);
+
+        let by_steam = GameRef { steam_app_id: Some("504230".into()), ..Default::default() };
+        assert_eq!(manifest.find(&by_steam).unwrap().0, "Celeste");
+        let by_gog = GameRef { gog_id: Some("1308320804".into()), ..Default::default() };
+        assert_eq!(manifest.find(&by_gog).unwrap().0, "Hollow Knight");
+        assert_eq!(manifest.find(&game("-KLAUS-")).unwrap().0, "Klaus");
+        assert_eq!(manifest.get("Klaus").unwrap().steam_ids, vec!["729370".to_string()]);
+    }
 }

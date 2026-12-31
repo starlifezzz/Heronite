@@ -773,4 +773,42 @@ mod tests {
         assert!(warnings.iter().any(|w| w.contains("wildcard")), "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("placeholder")), "{warnings:?}");
     }
+
+    const REAL_SAMPLE: &str = include_str!("../../../tests/fixtures/ludusavi_manifest_sample.yaml");
+
+    #[test]
+    fn scans_files_and_registry_from_real_manifest_entries() {
+        let manifest = crate::resolver::manifest::parse_manifest(REAL_SAMPLE).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        write(&home.join("Library/Application Support/Celeste/Saves/slot1.celeste"), b"1");
+        write(&home.join(".config/unity3d/Roman Uhlig/12 orbits/Save.dat"), b"2");
+        write(&home.join(".config/StardewValley/Saves/farm/save"), b"3");
+        write(&home.join(".config/StardewValley/default_options"), b"4");
+        write(&home.join("AppData/LocalLow/La Cosa Entertainment/KLAUS/player1/slot.sav"), b"5");
+        let roots = home_roots(&home);
+
+        let celeste = scan(&manifest, &SavesGame { title: "Celeste".into(), ..game() }, &roots);
+        assert_eq!(rels(&celeste, "home"), vec!["Library/Application Support/Celeste/Saves/slot1.celeste"]);
+        assert!(celeste.values().all(|(_, source)| *source == SaveSource::Manifest));
+
+        let orbits = scan(&manifest, &SavesGame { title: "12 Orbits".into(), ..game() }, &roots);
+        assert_eq!(rels(&orbits, "home"), vec![".config/unity3d/Roman Uhlig/12 orbits/Save.dat"]);
+
+        let stardew = scan(&manifest, &SavesGame { title: "Stardew Valley".into(), ..game() }, &roots);
+        assert_eq!(rels(&stardew, "home"), vec![".config/StardewValley/Saves/farm/save"]);
+
+        let klaus = scan(&manifest, &SavesGame { title: "Klaus".into(), ..game() }, &roots);
+        assert_eq!(rels(&klaus, "home"), vec!["AppData/LocalLow/La Cosa Entertainment/KLAUS/player1/slot.sav"]);
+
+        let orbits_game = SavesGame { title: "12 Orbits".into(), ..game() };
+        let (keys, warnings) = registry_keys(&manifest, &orbits_game, None);
+        assert_eq!(keys, vec![ManifestRegistryKey { hive: RegistryHive::CurrentUser, path: r"Software\Roman Uhlig\12 orbits".into() }]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let hollow_game = SavesGame { title: "Hollow Knight".into(), ..game() };
+        let (keys, warnings) = registry_keys(&manifest, &hollow_game, None);
+        assert!(keys.is_empty(), "a config-only registry key is skipped: {keys:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
 }

@@ -1041,6 +1041,14 @@ mod tests {
         assert_eq!(reused.files[0].sha256, m.files[0].sha256);
         assert!(b2.join("home/save.sav").is_file());
         assert_eq!(manifest::sha256_stored(&b2.join("home/save.sav"), &reused.files[0].compression).unwrap(), m.files[0].sha256);
+
+        // Turning compression off reuses the previous compressed copy unchanged.
+        let b3 = dir.path().join("b3");
+        fs::create_dir_all(&b3).unwrap();
+        let plain = WriteOptions { compress: false, index: ContentIndex::default(), registry: Vec::new() };
+        let reused = write_backup(&b3, &game, &roots, &[scanned(&src)], "manual", Some(&prev), plain).unwrap().manifest;
+        assert_eq!(reused.files[0].compression, manifest::COMPRESSION_GZIP);
+        assert_eq!(manifest::sha256_stored(&b3.join("home/save.sav"), &reused.files[0].compression).unwrap(), m.files[0].sha256);
     }
 
     #[cfg(unix)]
