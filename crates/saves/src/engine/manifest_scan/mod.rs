@@ -653,7 +653,10 @@ mod tests {
     fn placeholder_values_match_literally_and_unknown_placeholders_are_skipped() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
-        let install = dir.path().join("Steam Library/Game [HD]*");
+        // `*` is not a valid Windows file name; `[` and `]` still verify
+        // literal matching there.
+        let folder = if cfg!(windows) { "Steam Library/Game [HD]" } else { "Steam Library/Game [HD]*" };
+        let install = dir.path().join(folder);
         write(&install.join("save.sav"), b"save");
         let roots = GameRoots {
             home: home.to_string_lossy().into_owned(),
@@ -665,6 +668,7 @@ mod tests {
         assert_eq!(rels(&out, "install"), vec!["save.sav"]);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn windows_placeholders_resolve_in_the_wine_prefix() {
         let dir = tempfile::tempdir().unwrap();
